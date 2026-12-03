@@ -1,0 +1,299 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Reflection;
+using System.Text.Json;
+using BookKeeper.Api.Clock;
+using BookKeeper.Api.Contracts.Auth;
+using BookKeeper.Api.Database;
+using BookKeeper.Api.Entities;
+using BookKeeper.Api.Features.Statistics;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Identity;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Infrastructure;
+using Microsoft.EntityFrameworkCore.Migrations;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Quartz;
+using Xunit;
+
+namespace BookKeeper.Api.Tests;
+
+[Trait("Category", "PostgreSql")]
+public class PostgreSqlApiTests : IClassFixture<BookKeeperTestHost>
+{
+    private static readonly System.Text.Json.JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
+    private readonly BookKeeperTestHost _host;
+
+    public PostgreSqlApiTests(BookKeeperTestHost host) => _host = host;
+
+    [Fact]
+    public async Task AccountCanRegisterSignInRefreshAndReadItsProfile()
+    {
+        using HttpClient client = _host.CreateClient();
+        string email = $"{Guid.NewGuid():N}@example.test";
+        var registration = new RegisterUserRequest { Email = email, Name = "BookKeeper tests", Password = BookKeeperTestHost.Password, ConfirmPassword = BookKeeperTestHost.Password };
+        await AssertStatus(client, HttpMethod.Post, "/api/auth/register", HttpStatusCode.BadRequest, registration with { ConfirmPassword = "mismatch" });
+        await AssertStatus(client, HttpMethod.Post, "/api/auth/register", HttpStatusCode.BadRequest, registration with { Password = "weak", ConfirmPassword = "weak" });
+        var registered = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/register", registration);
+        await AssertStatus(client, HttpMethod.Post, "/api/auth/register", HttpStatusCode.Conflict, registration);
+        await AssertStatus(client, HttpMethod.Post, "/api/auth/login", HttpStatusCode.BadRequest, new LoginUserRequest { Email = "not-email", Password = "" });
+        await AssertStatus(client, HttpMethod.Post, "/api/auth/login", HttpStatusCode.Unauthorized, new LoginUserRequest { Email = email, Password = "wrong" });
+        await AssertStatus(client, HttpMethod.Post, "/api/auth/login", HttpStatusCode.Unauthorized, new LoginUserRequest { Email = $"{Guid.NewGuid():N}@example.test", Password = BookKeeperTestHost.Password });
+
+        var loggedIn = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/login", new LoginUserRequest { Email = email, Password = BookKeeperTestHost.Password });
+        Assert.NotEqual(registered.RefreshToken, loggedIn.RefreshToken);
+        await AssertStatus(client, HttpMethod.Post, "/api/auth/refresh", HttpStatusCode.BadRequest, new RefreshTokenRequest { RefreshToken = "" });
+        await AssertStatus(client, HttpMethod.Post, "/api/auth/refresh", HttpStatusCode.Unauthorized, new RefreshTokenRequest { RefreshToken = registered.RefreshToken });
+        var refreshed = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/refresh", new RefreshTokenRequest { RefreshToken = loggedIn.RefreshToken });
+        Assert.NotEqual(loggedIn.RefreshToken, refreshed.RefreshToken);
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", refreshed.AccessToken);
+
+        var profile = await Send<JsonElement>(client, HttpMethod.Get, "/api/users/me");
+        Assert.Equal(email, profile.GetProperty("email").GetString());
+        string id = profile.GetProperty("id").GetString()!;
+        await AssertStatus(client, HttpMethod.Get, $"/api/users/{id}", HttpStatusCode.Forbidden);
+        await using (AsyncServiceScope scope = _host.Services.CreateAsyncScope())
+        {
+            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            IdentityUser? user = await users.FindByEmailAsync(email);
+            Assert.NotNull(user);
+            Assert.True((await users.AddToRoleAsync(user, Roles.Admin)).Succeeded);
+        }
+
+        var admin = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/login", new LoginUserRequest { Email = email, Password = BookKeeperTestHost.Password });
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", admin.AccessToken);
+        var byId = await Send<JsonElement>(client, HttpMethod.Get, $"/api/users/{id}");
+        Assert.Equal(id, byId.GetProperty("id").GetString());
+        await AssertStatus(client, HttpMethod.Get, "/api/users/not-found", HttpStatusCode.NotFound);
+    }
+
+    [Fact]
+    public async Task OwnerCanCreateUpdateListAndDeleteLabelsAndTransactions()
+    {
+        using HttpClient owner = _host.CreateClient();
+        await Register(owner);
+        string incomeLabel = await CreateLabel(owner, "Salary", true);
+        string expenseLabel = await CreateLabel(owner, "Transportation", false);
+        string spareLabel = await CreateLabel(owner, "Spare", false);
+
+        await AssertStatus(owner, HttpMethod.Post, "/api/labels", HttpStatusCode.BadRequest, new { name = "", isIncome = false });
+        await AssertStatus(owner, HttpMethod.Put, $"/api/labels/{expenseLabel}", HttpStatusCode.BadRequest, new { name = "", isIncome = false });
+        await AssertStatus(owner, HttpMethod.Put, "/api/labels/not-found", HttpStatusCode.NotFound, new { name = "Other", isIncome = false });
+        await AssertStatus(owner, HttpMethod.Put, $"/api/labels/{expenseLabel}", HttpStatusCode.NoContent, new { name = "Travel", isIncome = false });
+        var label = await Send<JsonElement>(owner, HttpMethod.Get, $"/api/labels/{expenseLabel}");
+        Assert.Equal("Travel", label.GetProperty("name").GetString());
+        var labels = await Send<JsonElement>(owner, HttpMethod.Get, "/api/labels?page=1&pageSize=1");
+        Assert.Single(labels.GetProperty("items").EnumerateArray());
+        var incomeLabels = await Send<JsonElement>(owner, HttpMethod.Get, "/api/labels/incomes");
+        Assert.Contains(incomeLabels.GetProperty("items").EnumerateArray(), item => item.GetProperty("id").GetString() == incomeLabel);
+        var expenseLabels = await Send<JsonElement>(owner, HttpMethod.Get, "/api/labels/expenditures");
+        Assert.Contains(expenseLabels.GetProperty("items").EnumerateArray(), item => item.GetProperty("id").GetString() == expenseLabel);
+
+        var income = new { incomeName = "Salary", amount = 1000, incomeDateOnUtc = "2026-01-15", labelId = incomeLabel };
+        var expense = new { paymentName = "Rail", amount = 160, paymentDateOnUtc = "2026-01-15", labelId = expenseLabel };
+        await AssertStatus(owner, HttpMethod.Post, "/api/incomes", HttpStatusCode.BadRequest, income with { amount = 0 });
+        await AssertStatus(owner, HttpMethod.Post, "/api/incomes", HttpStatusCode.NotFound, income with { labelId = "not-found" });
+        await AssertStatus(owner, HttpMethod.Post, "/api/expenditures", HttpStatusCode.BadRequest, expense with { amount = 0 });
+        await AssertStatus(owner, HttpMethod.Post, "/api/expenditures", HttpStatusCode.NotFound, expense with { labelId = "not-found" });
+        string incomeId = await Send<string>(owner, HttpMethod.Post, "/api/incomes", income);
+        string expenseId = await Send<string>(owner, HttpMethod.Post, "/api/expenditures", expense);
+
+        using HttpClient other = _host.CreateClient();
+        await Register(other);
+        await AssertStatus(other, HttpMethod.Get, $"/api/incomes/{incomeId}", HttpStatusCode.NotFound);
+        await AssertStatus(other, HttpMethod.Get, $"/api/expenditures/{expenseId}", HttpStatusCode.NotFound);
+        await AssertStatus(other, HttpMethod.Get, $"/api/labels/{expenseLabel}", HttpStatusCode.NotFound);
+        await AssertStatus(other, HttpMethod.Put, $"/api/incomes/{incomeId}", HttpStatusCode.NotFound, income);
+        await AssertStatus(other, HttpMethod.Put, $"/api/expenditures/{expenseId}", HttpStatusCode.NotFound, expense);
+        await AssertStatus(other, HttpMethod.Delete, $"/api/incomes/{incomeId}", HttpStatusCode.NotFound);
+        await AssertStatus(other, HttpMethod.Delete, $"/api/expenditures/{expenseId}", HttpStatusCode.NotFound);
+        Assert.Equal(0, (await Send<JsonElement>(other, HttpMethod.Get, "/api/incomes")).GetProperty("totalCount").GetInt32());
+        Assert.Equal(0, (await Send<JsonElement>(other, HttpMethod.Get, "/api/expenditures")).GetProperty("totalCount").GetInt32());
+
+        await AssertStatus(owner, HttpMethod.Put, $"/api/incomes/{incomeId}", HttpStatusCode.BadRequest, income with { amount = -1 });
+        await AssertStatus(owner, HttpMethod.Put, $"/api/incomes/{incomeId}", HttpStatusCode.NotFound, income with { labelId = "not-found" });
+        await AssertStatus(owner, HttpMethod.Put, $"/api/incomes/{incomeId}", HttpStatusCode.NoContent, income with { amount = 1050 });
+        await AssertStatus(owner, HttpMethod.Put, $"/api/expenditures/{expenseId}", HttpStatusCode.BadRequest, expense with { amount = -1 });
+        await AssertStatus(owner, HttpMethod.Put, $"/api/expenditures/{expenseId}", HttpStatusCode.NotFound, expense with { labelId = "not-found" });
+        await AssertStatus(owner, HttpMethod.Put, $"/api/expenditures/{expenseId}", HttpStatusCode.NoContent, expense with { amount = 180 });
+        Assert.Equal(1050m, (await Send<JsonElement>(owner, HttpMethod.Get, $"/api/incomes/{incomeId}")).GetProperty("amount").GetDecimal());
+        Assert.Equal(180m, (await Send<JsonElement>(owner, HttpMethod.Get, $"/api/expenditures/{expenseId}")).GetProperty("amount").GetDecimal());
+        Assert.Single((await Send<JsonElement>(owner, HttpMethod.Get, "/api/incomes?page=1&pageSize=1")).GetProperty("items").EnumerateArray());
+        Assert.Single((await Send<JsonElement>(owner, HttpMethod.Get, "/api/expenditures?page=1&pageSize=1")).GetProperty("items").EnumerateArray());
+        await AssertStatus(owner, HttpMethod.Delete, $"/api/incomes/{incomeId}", HttpStatusCode.NoContent);
+        await AssertStatus(owner, HttpMethod.Delete, $"/api/expenditures/{expenseId}", HttpStatusCode.NoContent);
+        await AssertStatus(owner, HttpMethod.Delete, $"/api/labels/{spareLabel}", HttpStatusCode.NoContent);
+        await AssertStatus(owner, HttpMethod.Delete, "/api/labels/not-found", HttpStatusCode.NotFound);
+        await using AsyncServiceScope scope = _host.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        Assert.True(await db.Labels.AnyAsync(labelRecord => labelRecord.Id == spareLabel && labelRecord.IsDeleted));
+        Assert.Equal(0, (await Send<JsonElement>(owner, HttpMethod.Get, "/api/incomes")).GetProperty("totalCount").GetInt32());
+        Assert.Equal(0, (await Send<JsonElement>(owner, HttpMethod.Get, "/api/expenditures")).GetProperty("totalCount").GetInt32());
+    }
+
+    [Fact]
+    public async Task ReportingJobsUseTaipeiPeriodsAndUpdateExistingRows()
+    {
+        using HttpClient client = _host.CreateClient();
+        await Register(client);
+        string incomeLabel = await CreateLabel(client, "Salary", true);
+        string expenseLabel = await CreateLabel(client, "Transport", false);
+
+        // At 16:00 UTC it is already midnight in Taiwan. The previous week,
+        // month, and year share Dec 30, while the daily job uses Jan 5.
+        var income = new { incomeName = "Salary", amount = 1000, incomeDateOnUtc = "2026-12-30", labelId = incomeLabel };
+        var expense = new { paymentName = "Train", amount = 300, paymentDateOnUtc = "2026-12-30", labelId = expenseLabel };
+        await Send<string>(client, HttpMethod.Post, "/api/incomes", income);
+        await Send<string>(client, HttpMethod.Post, "/api/expenditures", expense);
+        await Send<string>(client, HttpMethod.Post, "/api/incomes", income with { amount = 500, incomeDateOnUtc = "2027-01-05" });
+        await Send<string>(client, HttpMethod.Post, "/api/expenditures", expense with { amount = 100, paymentDateOnUtc = "2027-01-05" });
+
+        var clock = new DateTimeProvider(new FixedTimeProvider(new DateTimeOffset(2027, 1, 4, 16, 0, 0, TimeSpan.Zero)));
+        await RunStatistics(clock);
+        await AssertReportedNet(client, "/api/statistics/daily?date=2027-01-05", 400m);
+        await AssertReportedNet(client, "/api/statistics/weekly?year=2026&month=12", 700m);
+        await AssertReportedNet(client, "/api/statistics/monthly?year=2026&month=12", 700m);
+        await AssertReportedNet(client, "/api/statistics/yearly?year=2026", 700m);
+
+        await Send<string>(client, HttpMethod.Post, "/api/expenditures", expense with { amount = 50 });
+        await RunStatistics(clock);
+        await AssertReportedNet(client, "/api/statistics/daily?startDate=2027-01-05&endDate=2027-01-05", 400m);
+        await AssertReportedNet(client, "/api/statistics/weekly?year=2026&month=12&weekOfMonth=4", 650m);
+        await AssertReportedNet(client, "/api/statistics/monthly?year=2026", 650m);
+        await AssertReportedNet(client, "/api/statistics/yearly", 650m);
+        await AssertStatus(client, HttpMethod.Get, "/api/statistics/daily?startDate=2027-01-05", HttpStatusCode.BadRequest);
+        await AssertStatus(client, HttpMethod.Get, "/api/statistics/weekly?year=2026&month=13", HttpStatusCode.BadRequest);
+        await AssertStatus(client, HttpMethod.Get, "/api/statistics/monthly?year=2026&month=13", HttpStatusCode.BadRequest);
+        await AssertStatus(client, HttpMethod.Get, "/api/statistics/yearly?year=1899", HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public void ApplicationAndIdentityMigrationsCanGenerateForwardAndRollbackSql()
+    {
+        using IServiceScope scope = _host.Services.CreateScope();
+        var application = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        var identity = scope.ServiceProvider.GetRequiredService<ApplicationIdentityDbContext>();
+        AssertMigrationScripts(application, "expenditures");
+        AssertMigrationScripts(identity, "asp_net_users");
+    }
+
+    private static void AssertMigrationScripts(DbContext db, string table)
+    {
+        var migrator = db.GetService<IMigrator>();
+        string forward = migrator.GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
+        string rollback = migrator.GenerateScript(db.Database.GetMigrations().Last(), Migration.InitialDatabase);
+        Assert.Contains(table, forward, StringComparison.Ordinal);
+        Assert.Contains(table, rollback, StringComparison.Ordinal);
+        Assert.Contains("DROP TABLE", rollback, StringComparison.Ordinal);
+        Assert.NotNull(db.GetService<IMigrationsAssembly>().ModelSnapshot?.Model);
+    }
+
+    private async Task RunStatistics(IDateTimeProvider clock)
+    {
+        await using AsyncServiceScope scope = _host.Services.CreateAsyncScope();
+        var context = DispatchProxy.Create<IJobExecutionContext, JobContextProxy>();
+        IJob[] jobs =
+        [
+            ActivatorUtilities.CreateInstance<CreateStatisticOfDate.ProcessStatisticOfDate>(scope.ServiceProvider, clock),
+            ActivatorUtilities.CreateInstance<CreateStatisticOfWeek.ProcessStatisticOfWeek>(scope.ServiceProvider, clock),
+            ActivatorUtilities.CreateInstance<CreateStatisticOfMonth.ProcessStatisticOfMonth>(scope.ServiceProvider, clock),
+            ActivatorUtilities.CreateInstance<CreateStatisticOfYear.ProcessStatisticOfYear>(scope.ServiceProvider, clock)
+        ];
+
+        foreach (IJob job in jobs)
+        {
+            await job.Execute(context);
+        }
+    }
+
+    private static async Task AssertReportedNet(HttpClient client, string path, decimal expected)
+    {
+        var page = await Send<JsonElement>(client, HttpMethod.Get, path);
+        JsonElement row = Assert.Single(page.GetProperty("items").EnumerateArray());
+        Assert.Equal(expected, row.GetProperty("sumAmount").GetDecimal());
+    }
+
+    private static async Task Register(HttpClient client)
+    {
+        var tokens = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/register", new RegisterUserRequest
+        {
+            Email = $"{Guid.NewGuid():N}@example.test", Name = "Test account",
+            Password = BookKeeperTestHost.Password, ConfirmPassword = BookKeeperTestHost.Password
+        });
+        client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", tokens.AccessToken);
+    }
+
+    private static Task<string> CreateLabel(HttpClient client, string name, bool isIncome) =>
+        Send<string>(client, HttpMethod.Post, "/api/labels", new { name, isIncome });
+
+    private static async Task<T> Send<T>(HttpClient client, HttpMethod method, string path, object? body = null)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (body is not null)
+        {
+            request.Content = JsonContent.Create(body);
+        }
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+        string content = await response.Content.ReadAsStringAsync();
+        Assert.True(response.StatusCode == HttpStatusCode.OK, $"{method} {path}: {(int)response.StatusCode} {content}");
+        return JsonSerializer.Deserialize<T>(content, WebJson)!;
+    }
+
+    private static async Task AssertStatus(HttpClient client, HttpMethod method, string path, HttpStatusCode status, object? body = null)
+    {
+        using var request = new HttpRequestMessage(method, path);
+        if (body is not null)
+        {
+            request.Content = JsonContent.Create(body);
+        }
+
+        using HttpResponseMessage response = await client.SendAsync(request);
+        Assert.Equal(status, response.StatusCode);
+    }
+
+    private sealed class FixedTimeProvider(DateTimeOffset instant) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => instant;
+    }
+
+    public class JobContextProxy : DispatchProxy
+    {
+        protected override object Invoke(MethodInfo? targetMethod, object?[]? args) =>
+            targetMethod?.Name == "get_CancellationToken" ? CancellationToken.None : throw new NotSupportedException(targetMethod?.Name);
+    }
+}
+
+public sealed class BookKeeperTestHost : IDisposable
+{
+    internal const string Password = "TestAccount123!";
+    private readonly Factory _factory = new();
+
+    internal IServiceProvider Services => _factory.Services;
+    internal HttpClient CreateClient() => _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+
+    public void Dispose() => _factory.Dispose();
+
+    private sealed class Factory : WebApplicationFactory<Program>
+    {
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            if (!int.TryParse(Environment.GetEnvironmentVariable("BOOKKEEPER_SMOKE_DB_PORT"), CultureInfo.InvariantCulture, out int port) ||
+                port is < 1 or > 65535)
+            {
+                throw new InvalidOperationException("Integration tests require BOOKKEEPER_SMOKE_DB_PORT for disposable localhost PostgreSQL.");
+            }
+
+            builder.UseEnvironment("Development");
+            builder.ConfigureAppConfiguration((_, configuration) =>
+                configuration.AddInMemoryCollection(new Dictionary<string, string?>
+                {
+                    ["ConnectionStrings:Database"] = $"Host=127.0.0.1;Port={port};Database=bookkeeper_smoke;Username=bookkeeper_smoke;Password=ci-smoke-only"
+                }));
+        }
+    }
+}

@@ -35,10 +35,10 @@ public class StatisticsTests
     [InlineData(75, 75, 0)]
     public void AllStatisticPeriodsRecomputeNetIncome(int expenditure, int income, int expected)
     {
-        StatisticOfDate day = StatisticOfDate.Create(SampleDate, expenditure, income, "user-id");
-        StatisticOfWeek week = StatisticOfWeek.Create(2026, 1, 2, expenditure, income, "user-id");
-        StatisticOfMonth month = StatisticOfMonth.Create(2026, 1, expenditure, income, "user-id");
-        StatisticOfYear year = StatisticOfYear.Create(2026, expenditure, income, "user-id");
+        var day = StatisticOfDate.Create(SampleDate, expenditure, income, "user-id");
+        var week = StatisticOfWeek.Create(2026, 1, 2, expenditure, income, "user-id");
+        var month = StatisticOfMonth.Create(2026, 1, expenditure, income, "user-id");
+        var year = StatisticOfYear.Create(2026, expenditure, income, "user-id");
 
         Assert.Equal((decimal)expected, day.SumAmount);
         Assert.Equal((decimal)expected, week.SumAmount);
