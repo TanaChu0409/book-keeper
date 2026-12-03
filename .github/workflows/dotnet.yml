@@ -28,10 +28,6 @@ jobs:
           --health-timeout 5s
           --health-retries 10
 
-    defaults:
-      run:
-        working-directory: BookKeeper/BookKeeper
-
     steps:
       - uses: actions/checkout@v4
 
@@ -40,34 +36,16 @@ jobs:
         with:
           dotnet-version: ${{ env.DOTNET_VERSION }}
 
-      - name: Restore
-        run: dotnet restore BookKeeper.sln
-
-      - name: Build
-        run: dotnet build BookKeeper.sln --configuration Release --no-restore
-
-      - name: Test
-        run: dotnet test BookKeeper.sln --configuration Release --no-restore --no-build
+      - name: Quick verification
+        run: ./harness/verify.sh quick
 
       - name: Expenditure API smoke test (PostgreSQL)
         timeout-minutes: 3
         env:
-          ASPNETCORE_ENVIRONMENT: Development
-          ASPNETCORE_URLS: http://127.0.0.1:5088
-          ConnectionStrings__Database: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=bookkeeper_smoke;Username=bookkeeper_smoke;Password=ci-smoke-only
-        run: |
-          api_log="$(mktemp)"
-          (
-            cd BookKeeper.Api
-            exec dotnet bin/Release/net8.0/BookKeeper.Api.dll
-          ) >"$api_log" 2>&1 &
-          api_pid=$!
-          trap 'kill "$api_pid" 2>/dev/null || true; wait "$api_pid" 2>/dev/null || true; rm -f "$api_log"' EXIT
-          if ! python3 tests/expenditure_smoke.py; then
-            cat "$api_log"
-            exit 1
-          fi
+          BOOKKEEPER_SMOKE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: ./harness/verify.sh smoke
 
       - name: Publish
         if: github.ref == 'refs/heads/main'
+        working-directory: BookKeeper/BookKeeper
         run: dotnet publish BookKeeper.sln --configuration Release --no-restore --no-build
