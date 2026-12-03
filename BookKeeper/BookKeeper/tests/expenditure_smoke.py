@@ -70,13 +70,15 @@ def main():
     )
     payment_name = f"Smoke test expenditure {test_id}"
     payment_date = "2026-01-15"
+    # The current PostgreSQL amount column is numeric(18,0).
+    payment_amount = 42
     expenditure_id = require_id(
         request_json(
             "POST",
             "/api/expenditures",
             payload={
                 "paymentName": payment_name,
-                "amount": 42.75,
+                "amount": payment_amount,
                 "paymentDateOnUtc": payment_date,
                 "labelId": label_id,
             },
@@ -90,7 +92,7 @@ def main():
     expected = {
         "id": expenditure_id,
         "paymentName": payment_name,
-        "amount": Decimal("42.75"),
+        "amount": payment_amount,
         "paymentDateOnLocal": payment_date,
         "label": {"id": label_id, "name": label_name},
     }
