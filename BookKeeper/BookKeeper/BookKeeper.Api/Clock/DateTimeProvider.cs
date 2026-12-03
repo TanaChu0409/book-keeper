@@ -1,12 +1,12 @@
 ﻿namespace BookKeeper.Api.Clock;
 
-internal sealed class DateTimeProvider : IDateTimeProvider
+internal sealed class DateTimeProvider(TimeProvider timeProvider) : IDateTimeProvider
 {
     private static readonly TimeZoneInfo TaipeiTimeZone = CreateTaipeiTimeZone();
 
-    public DateTime TaipeiNow => TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, TaipeiTimeZone);
+    public DateTime TaipeiNow => TimeZoneInfo.ConvertTimeFromUtc(UtcNow, TaipeiTimeZone);
     public DateOnly TaipeiToday => DateOnly.FromDateTime(TaipeiNow);
-    public DateTime UtcNow => DateTime.UtcNow;
+    public DateTime UtcNow => timeProvider.GetUtcNow().UtcDateTime;
     private static TimeZoneInfo CreateTaipeiTimeZone()
     {
         // Try Windows time zone ID (Windows systems)

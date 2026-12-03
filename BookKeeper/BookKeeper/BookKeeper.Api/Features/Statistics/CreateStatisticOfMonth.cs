@@ -9,6 +9,12 @@ namespace BookKeeper.Api.Features.Statistics;
 
 public static class CreateStatisticOfMonth
 {
+    internal static DateOnly GetTargetMonth(IDateTimeProvider clock)
+    {
+        DateTime previousMonth = clock.TaipeiNow.AddMonths(-1);
+        return new DateOnly(previousMonth.Year, previousMonth.Month, 1);
+    }
+
     [DisallowConcurrentExecution]
     internal sealed class ProcessStatisticOfMonth(
         ApplicationDbContext applicationDbContext,
@@ -21,7 +27,7 @@ public static class CreateStatisticOfMonth
             logger.LogInformation("Begin processing CreateStatisticOfMonth");
 
             // 使用台灣時區的上月來判斷月份邊界
-            DateTime lastMonth = dateTimeProvider.TaipeiNow.AddMonths(-1);
+            DateOnly lastMonth = GetTargetMonth(dateTimeProvider);
             int targetYear = lastMonth.Year;
             int targetMonth = lastMonth.Month;
 

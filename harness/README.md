@@ -10,7 +10,7 @@
 ./harness/verify.sh quick
 ```
 
-依序執行 NuGet restore、Release build 和 solution 的 `dotnet test`；任一步失敗會回傳非零退出碼。此模式不會跑 PostgreSQL smoke test。
+依序執行 NuGet restore、Release build 和 solution 的 `dotnet test`；任一步失敗會回傳非零退出碼。此模式只跑 xUnit 單元測試，不會啟動 PostgreSQL。
 
 ## PostgreSQL smoke test
 
@@ -38,3 +38,9 @@ BOOKKEEPER_SMOKE_DB_PORT=55432 ./harness/verify.sh smoke
 ```
 
 只支援 loopback 上的暫用 `bookkeeper_smoke` 資料庫、同名使用者及測試專用密碼 `ci-smoke-only`。腳本不會沿用外部連線字串。請勿指向含有需保留資料的 PostgreSQL；啟動 API 時會套用 migrations，並由測試寫入資料。
+
+## 全 API 覆蓋率
+
+先執行 `./harness/verify.sh quick` 編譯 Release，再執行 `./harness/verify.sh coverage`。與 smoke 一樣，預設為本次執行建立獨立 PostgreSQL；CI 會沿用現有的測試資料庫。coverage 會在同一次 xUnit 執行中收集單元測試與 PostgreSQL 整合測試的覆蓋率，輸出 Cobertura 到 `artifacts/test-results/`，並檢查整個 `BookKeeper.Api` assembly 的行覆蓋率至少 80%。不排除遷移檔；測試專案本身不計入。分支覆蓋率會另外顯示，不列入門檻。
+
+CI 的 `bookkeeper-xunit-coverage` artifact 可下載完整報告。原有黑箱 smoke test 仍會以獨立程序驗證 API；它不灌入 xUnit 覆蓋率數字。

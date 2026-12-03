@@ -39,6 +39,20 @@ jobs:
       - name: Quick verification
         run: ./harness/verify.sh quick
 
+      - name: API xUnit tests and 80% line coverage gate
+        timeout-minutes: 5
+        env:
+          BOOKKEEPER_SMOKE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: ./harness/verify.sh coverage
+
+      - name: Upload xUnit coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bookkeeper-xunit-coverage
+          path: artifacts/test-results/**/coverage.cobertura.xml
+          if-no-files-found: warn
+
       - name: Expenditure API smoke test (PostgreSQL)
         timeout-minutes: 3
         env:

@@ -2,8 +2,9 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' 'Usage: harness/verify.sh {quick|smoke}' \
+    printf '%s\n' 'Usage: harness/verify.sh {quick|coverage|smoke}' \
         '  quick  Restore, build, and run the solution tests in Release mode.' \
+        '  coverage  Run unit and PostgreSQL tests and enforce 80% API line coverage.' \
         '  smoke  Test the built API against disposable PostgreSQL (Compose by default).'
 }
 
@@ -14,7 +15,7 @@ die() {
 
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
-    quick|smoke) ;;
+    quick|coverage|smoke) ;;
     *) usage >&2; exit 2 ;;
 esac
 [[ $# -eq 1 ]] || { usage >&2; exit 2; }
@@ -29,7 +30,8 @@ if [[ "$1" == quick ]]; then
     printf '%s\n' '==> Build (Release)'
     dotnet build BookKeeper.sln --configuration Release --no-restore
     printf '%s\n' '==> Test (Release)'
-    dotnet test BookKeeper.sln --configuration Release --no-restore --no-build
+    dotnet test BookKeeper.sln --configuration Release --no-restore --no-build \
+        --filter "Category!=PostgreSql"
     exit 0
 fi
 
@@ -37,7 +39,7 @@ valid_port() {
     [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 ))
 }
 
-command -v python3 >/dev/null || die 'Python 3 is required for the API smoke test.'
+command -v python3 >/dev/null || die 'Python 3 is required for coverage and smoke checks.'
 [[ -f BookKeeper.Api/bin/Release/net8.0/BookKeeper.Api.dll ]] \
     || die 'Release API build is missing; run harness/verify.sh quick first.'
 
@@ -64,7 +66,7 @@ cleanup() {
         kill "$api_pid" 2>/dev/null || true
         wait "$api_pid" 2>/dev/null || true
     fi
-    if (( status != 0 )); then
+    if (( status != 0 )) && [[ -s "$api_log" ]]; then
         printf '%s\n' '==> API log' >&2
         cat -- "$api_log" >&2 || true
     fi
@@ -103,6 +105,20 @@ PY
     [[ "$db_binding" == 127.0.0.1:* ]] || die "Unexpected PostgreSQL port binding: $db_binding"
     db_port="${db_binding#127.0.0.1:}"
     valid_port "$db_port" || die "Unexpected PostgreSQL port binding: $db_binding"
+fi
+
+if [[ "$1" == coverage ]]; then
+    results_root="$repo_root/artifacts/test-results"
+    mkdir -p "$results_root"
+    results_dir="$(mktemp -d "$results_root/coverage.XXXXXX")"
+    BOOKKEEPER_SMOKE_DB_PORT="$db_port" dotnet test BookKeeper.sln --configuration Release \
+        --no-restore --no-build --settings coverage.runsettings --collect "XPlat Code Coverage" \
+        --results-directory "$results_dir"
+    shopt -s nullglob
+    reports=("$results_dir"/*/coverage.cobertura.xml)
+    [[ ${#reports[@]} -eq 1 ]] || die "Expected one API coverage report in $results_dir."
+    python3 "$repo_root/harness/check_coverage.py" "${reports[0]}"
+    exit 0
 fi
 
 printf '==> Expenditure API smoke test (PostgreSQL 127.0.0.1:%s)\n' "$db_port"
