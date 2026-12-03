@@ -38,35 +38,35 @@ public class PostgreSqlApiTests : IClassFixture<BookKeeperTestHost>
         var registration = new RegisterUserRequest { Email = email, Name = "BookKeeper tests", Password = BookKeeperTestHost.Password, ConfirmPassword = BookKeeperTestHost.Password };
         await AssertStatus(client, HttpMethod.Post, "/api/auth/register", HttpStatusCode.BadRequest, registration with { ConfirmPassword = "mismatch" });
         await AssertStatus(client, HttpMethod.Post, "/api/auth/register", HttpStatusCode.BadRequest, registration with { Password = "weak", ConfirmPassword = "weak" });
-        var registered = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/register", registration);
+        AccessTokenDto registered = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/register", registration);
         await AssertStatus(client, HttpMethod.Post, "/api/auth/register", HttpStatusCode.Conflict, registration);
         await AssertStatus(client, HttpMethod.Post, "/api/auth/login", HttpStatusCode.BadRequest, new LoginUserRequest { Email = "not-email", Password = "" });
         await AssertStatus(client, HttpMethod.Post, "/api/auth/login", HttpStatusCode.Unauthorized, new LoginUserRequest { Email = email, Password = "wrong" });
         await AssertStatus(client, HttpMethod.Post, "/api/auth/login", HttpStatusCode.Unauthorized, new LoginUserRequest { Email = $"{Guid.NewGuid():N}@example.test", Password = BookKeeperTestHost.Password });
 
-        var loggedIn = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/login", new LoginUserRequest { Email = email, Password = BookKeeperTestHost.Password });
+        AccessTokenDto loggedIn = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/login", new LoginUserRequest { Email = email, Password = BookKeeperTestHost.Password });
         Assert.NotEqual(registered.RefreshToken, loggedIn.RefreshToken);
         await AssertStatus(client, HttpMethod.Post, "/api/auth/refresh", HttpStatusCode.BadRequest, new RefreshTokenRequest { RefreshToken = "" });
         await AssertStatus(client, HttpMethod.Post, "/api/auth/refresh", HttpStatusCode.Unauthorized, new RefreshTokenRequest { RefreshToken = registered.RefreshToken });
-        var refreshed = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/refresh", new RefreshTokenRequest { RefreshToken = loggedIn.RefreshToken });
+        AccessTokenDto refreshed = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/refresh", new RefreshTokenRequest { RefreshToken = loggedIn.RefreshToken });
         Assert.NotEqual(loggedIn.RefreshToken, refreshed.RefreshToken);
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", refreshed.AccessToken);
 
-        var profile = await Send<JsonElement>(client, HttpMethod.Get, "/api/users/me");
+        JsonElement profile = await Send<JsonElement>(client, HttpMethod.Get, "/api/users/me");
         Assert.Equal(email, profile.GetProperty("email").GetString());
         string id = profile.GetProperty("id").GetString()!;
         await AssertStatus(client, HttpMethod.Get, $"/api/users/{id}", HttpStatusCode.Forbidden);
         await using (AsyncServiceScope scope = _host.Services.CreateAsyncScope())
         {
-            var users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
+            UserManager<IdentityUser> users = scope.ServiceProvider.GetRequiredService<UserManager<IdentityUser>>();
             IdentityUser? user = await users.FindByEmailAsync(email);
             Assert.NotNull(user);
             Assert.True((await users.AddToRoleAsync(user, Roles.Admin)).Succeeded);
         }
 
-        var admin = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/login", new LoginUserRequest { Email = email, Password = BookKeeperTestHost.Password });
+        AccessTokenDto admin = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/login", new LoginUserRequest { Email = email, Password = BookKeeperTestHost.Password });
         client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", admin.AccessToken);
-        var byId = await Send<JsonElement>(client, HttpMethod.Get, $"/api/users/{id}");
+        JsonElement byId = await Send<JsonElement>(client, HttpMethod.Get, $"/api/users/{id}");
         Assert.Equal(id, byId.GetProperty("id").GetString());
         await AssertStatus(client, HttpMethod.Get, "/api/users/not-found", HttpStatusCode.NotFound);
     }
@@ -84,13 +84,13 @@ public class PostgreSqlApiTests : IClassFixture<BookKeeperTestHost>
         await AssertStatus(owner, HttpMethod.Put, $"/api/labels/{expenseLabel}", HttpStatusCode.BadRequest, new { name = "", isIncome = false });
         await AssertStatus(owner, HttpMethod.Put, "/api/labels/not-found", HttpStatusCode.NotFound, new { name = "Other", isIncome = false });
         await AssertStatus(owner, HttpMethod.Put, $"/api/labels/{expenseLabel}", HttpStatusCode.NoContent, new { name = "Travel", isIncome = false });
-        var label = await Send<JsonElement>(owner, HttpMethod.Get, $"/api/labels/{expenseLabel}");
+        JsonElement label = await Send<JsonElement>(owner, HttpMethod.Get, $"/api/labels/{expenseLabel}");
         Assert.Equal("Travel", label.GetProperty("name").GetString());
-        var labels = await Send<JsonElement>(owner, HttpMethod.Get, "/api/labels?page=1&pageSize=1");
+        JsonElement labels = await Send<JsonElement>(owner, HttpMethod.Get, "/api/labels?page=1&pageSize=1");
         Assert.Single(labels.GetProperty("items").EnumerateArray());
-        var incomeLabels = await Send<JsonElement>(owner, HttpMethod.Get, "/api/labels/incomes");
+        JsonElement incomeLabels = await Send<JsonElement>(owner, HttpMethod.Get, "/api/labels/incomes");
         Assert.Contains(incomeLabels.GetProperty("items").EnumerateArray(), item => item.GetProperty("id").GetString() == incomeLabel);
-        var expenseLabels = await Send<JsonElement>(owner, HttpMethod.Get, "/api/labels/expenditures");
+        JsonElement expenseLabels = await Send<JsonElement>(owner, HttpMethod.Get, "/api/labels/expenditures");
         Assert.Contains(expenseLabels.GetProperty("items").EnumerateArray(), item => item.GetProperty("id").GetString() == expenseLabel);
 
         var income = new { incomeName = "Salary", amount = 1000, incomeDateOnUtc = "2026-01-15", labelId = incomeLabel };
@@ -129,7 +129,7 @@ public class PostgreSqlApiTests : IClassFixture<BookKeeperTestHost>
         await AssertStatus(owner, HttpMethod.Delete, $"/api/labels/{spareLabel}", HttpStatusCode.NoContent);
         await AssertStatus(owner, HttpMethod.Delete, "/api/labels/not-found", HttpStatusCode.NotFound);
         await using AsyncServiceScope scope = _host.Services.CreateAsyncScope();
-        var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        ApplicationDbContext db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
         Assert.True(await db.Labels.AnyAsync(labelRecord => labelRecord.Id == spareLabel && labelRecord.IsDeleted));
         Assert.Equal(0, (await Send<JsonElement>(owner, HttpMethod.Get, "/api/incomes")).GetProperty("totalCount").GetInt32());
         Assert.Equal(0, (await Send<JsonElement>(owner, HttpMethod.Get, "/api/expenditures")).GetProperty("totalCount").GetInt32());
@@ -175,15 +175,15 @@ public class PostgreSqlApiTests : IClassFixture<BookKeeperTestHost>
     public void ApplicationAndIdentityMigrationsCanGenerateForwardAndRollbackSql()
     {
         using IServiceScope scope = _host.Services.CreateScope();
-        var application = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
-        var identity = scope.ServiceProvider.GetRequiredService<ApplicationIdentityDbContext>();
+        ApplicationDbContext application = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+        ApplicationIdentityDbContext identity = scope.ServiceProvider.GetRequiredService<ApplicationIdentityDbContext>();
         AssertMigrationScripts(application, "expenditures");
         AssertMigrationScripts(identity, "asp_net_users");
     }
 
     private static void AssertMigrationScripts(DbContext db, string table)
     {
-        var migrator = db.GetService<IMigrator>();
+        IMigrator migrator = db.GetService<IMigrator>();
         string forward = migrator.GenerateScript(options: MigrationsSqlGenerationOptions.Idempotent);
         string rollback = migrator.GenerateScript(db.Database.GetMigrations().Last(), Migration.InitialDatabase);
         Assert.Contains(table, forward, StringComparison.Ordinal);
@@ -195,7 +195,7 @@ public class PostgreSqlApiTests : IClassFixture<BookKeeperTestHost>
     private async Task RunStatistics(IDateTimeProvider clock)
     {
         await using AsyncServiceScope scope = _host.Services.CreateAsyncScope();
-        var context = DispatchProxy.Create<IJobExecutionContext, JobContextProxy>();
+        IJobExecutionContext context = DispatchProxy.Create<IJobExecutionContext, JobContextProxy>();
         IJob[] jobs =
         [
             ActivatorUtilities.CreateInstance<CreateStatisticOfDate.ProcessStatisticOfDate>(scope.ServiceProvider, clock),
@@ -212,14 +212,14 @@ public class PostgreSqlApiTests : IClassFixture<BookKeeperTestHost>
 
     private static async Task AssertReportedNet(HttpClient client, string path, decimal expected)
     {
-        var page = await Send<JsonElement>(client, HttpMethod.Get, path);
+        JsonElement page = await Send<JsonElement>(client, HttpMethod.Get, path);
         JsonElement row = Assert.Single(page.GetProperty("items").EnumerateArray());
         Assert.Equal(expected, row.GetProperty("sumAmount").GetDecimal());
     }
 
     private static async Task Register(HttpClient client)
     {
-        var tokens = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/register", new RegisterUserRequest
+        AccessTokenDto tokens = await Send<AccessTokenDto>(client, HttpMethod.Post, "/api/auth/register", new RegisterUserRequest
         {
             Email = $"{Guid.NewGuid():N}@example.test", Name = "Test account",
             Password = BookKeeperTestHost.Password, ConfirmPassword = BookKeeperTestHost.Password
