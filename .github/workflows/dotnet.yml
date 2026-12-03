@@ -13,6 +13,21 @@ jobs:
   build:
     runs-on: ubuntu-latest
 
+    services:
+      postgres:
+        image: postgres:17.2
+        env:
+          POSTGRES_DB: bookkeeper_smoke
+          POSTGRES_USER: bookkeeper_smoke
+          POSTGRES_PASSWORD: ci-smoke-only
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U bookkeeper_smoke -d bookkeeper_smoke"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
     defaults:
       run:
         working-directory: BookKeeper/BookKeeper
@@ -33,6 +48,25 @@ jobs:
 
       - name: Test
         run: dotnet test BookKeeper.sln --configuration Release --no-restore --no-build
+
+      - name: Expenditure API smoke test (PostgreSQL)
+        timeout-minutes: 3
+        env:
+          ASPNETCORE_ENVIRONMENT: Development
+          ASPNETCORE_URLS: http://127.0.0.1:5088
+          ConnectionStrings__Database: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=bookkeeper_smoke;Username=bookkeeper_smoke;Password=ci-smoke-only
+        run: |
+          api_log="$(mktemp)"
+          (
+            cd BookKeeper.Api
+            exec dotnet bin/Release/net8.0/BookKeeper.Api.dll
+          ) >"$api_log" 2>&1 &
+          api_pid=$!
+          trap 'kill "$api_pid" 2>/dev/null || true; wait "$api_pid" 2>/dev/null || true; rm -f "$api_log"' EXIT
+          if ! python3 tests/expenditure_smoke.py; then
+            cat "$api_log"
+            exit 1
+          fi
 
       - name: Publish
         if: github.ref == 'refs/heads/main'
