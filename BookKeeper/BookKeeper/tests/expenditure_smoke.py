@@ -1,5 +1,6 @@
 """Exercise the real HTTP API against the disposable PostgreSQL test database."""
 
+import argparse
 import json
 import time
 from decimal import Decimal
@@ -7,21 +8,19 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
-BASE_URL = "http://127.0.0.1:5088"
 
-
-def wait_for_api():
+def wait_for_api(base_url):
     deadline = time.monotonic() + 45
     while time.monotonic() < deadline:
         try:
-            with urlopen(f"{BASE_URL}/swagger/index.html", timeout=2):
+            with urlopen(f"{base_url}/swagger/index.html", timeout=2):
                 return
         except (URLError, TimeoutError):
             time.sleep(0.5)
     raise RuntimeError("BookKeeper did not start within 45 seconds; check the API log.")
 
 
-def request_json(method, path, *, payload=None, token=None):
+def request_json(base_url, method, path, *, payload=None, token=None):
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
@@ -30,7 +29,7 @@ def request_json(method, path, *, payload=None, token=None):
         headers["Content-Type"] = "application/json"
         body = json.dumps(payload).encode("utf-8")
 
-    request = Request(f"{BASE_URL}{path}", data=body, headers=headers, method=method)
+    request = Request(f"{base_url}{path}", data=body, headers=headers, method=method)
     try:
         with urlopen(request, timeout=10) as response:
             if response.status != 200:
@@ -47,10 +46,17 @@ def require_id(value, resource):
 
 
 def main():
-    wait_for_api()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("port", type=int, help="Port of the local BookKeeper API")
+    args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be between 1 and 65535")
+    base_url = f"http://127.0.0.1:{args.port}"
+    wait_for_api(base_url)
     test_id = uuid4().hex
     password = f"Smoke1!{test_id}"
     registration = request_json(
+        base_url,
         "POST",
         "/api/auth/register",
         payload={
@@ -64,7 +70,7 @@ def main():
     label_name = "Smoke test expense"
     label_id = require_id(
         request_json(
-            "POST", "/api/labels", payload={"name": label_name, "isIncome": False}, token=token
+            base_url, "POST", "/api/labels", payload={"name": label_name, "isIncome": False}, token=token
         ),
         "label",
     )
@@ -74,6 +80,7 @@ def main():
     payment_amount = 42
     expenditure_id = require_id(
         request_json(
+            base_url,
             "POST",
             "/api/expenditures",
             payload={
@@ -88,7 +95,7 @@ def main():
     )
 
     # The GET executes a separate API request and reads the persisted row.
-    expenditure = request_json("GET", f"/api/expenditures/{expenditure_id}", token=token)
+    expenditure = request_json(base_url, "GET", f"/api/expenditures/{expenditure_id}", token=token)
     expected = {
         "id": expenditure_id,
         "paymentName": payment_name,

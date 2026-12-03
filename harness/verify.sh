@@ -4,7 +4,7 @@ set -euo pipefail
 usage() {
     printf '%s\n' 'Usage: harness/verify.sh {quick|smoke}' \
         '  quick  Restore, build, and run the solution tests in Release mode.' \
-        '  smoke  Test the built API against disposable local PostgreSQL (set BOOKKEEPER_SMOKE_DB_PORT).'
+        '  smoke  Test the built API against disposable PostgreSQL (Compose by default).'
 }
 
 die() {
@@ -33,29 +33,27 @@ if [[ "$1" == quick ]]; then
     exit 0
 fi
 
-db_port="${BOOKKEEPER_SMOKE_DB_PORT:-}"
-[[ "$db_port" =~ ^[1-9][0-9]{0,4}$ ]] && (( db_port <= 65535 )) \
-    || die 'Set BOOKKEEPER_SMOKE_DB_PORT to a valid port for the disposable PostgreSQL database.'
+valid_port() {
+    [[ "$1" =~ ^[1-9][0-9]{0,4}$ ]] && (( $1 <= 65535 ))
+}
+
 command -v python3 >/dev/null || die 'Python 3 is required for the API smoke test.'
 [[ -f BookKeeper.Api/bin/Release/net8.0/BookKeeper.Api.dll ]] \
     || die 'Release API build is missing; run harness/verify.sh quick first.'
 
-# Refuse to run the smoke client against an already-running local API.
-python3 - <<'PY'
-import socket
-import sys
+# CI already provides PostgreSQL. Otherwise Compose owns a fresh database for this run.
+use_managed_db=true
+db_port="${BOOKKEEPER_SMOKE_DB_PORT:-}"
+if [[ "${BOOKKEEPER_SMOKE_DB_PORT+x}" == x ]]; then
+    valid_port "$db_port" || die 'BOOKKEEPER_SMOKE_DB_PORT must be a valid localhost test database port.'
+    use_managed_db=false
+fi
 
-with socket.socket() as listener:
-    listener.settimeout(1)
-    try:
-        listener.connect(("127.0.0.1", 5088))
-    except ConnectionRefusedError:
-        pass
-    except OSError as error:
-        sys.exit(f"verify: could not check API port 127.0.0.1:5088: {error}")
-    else:
-        sys.exit("verify: API port 127.0.0.1:5088 is unavailable; stop the other listener first.")
-PY
+compose_file="$repo_root/harness/compose.smoke.yml"
+compose_project=
+compose() {
+    docker compose --project-name "$compose_project" --file "$compose_file" "$@"
+}
 
 api_log="$(mktemp "${TMPDIR:-/tmp}/bookkeeper-api.XXXXXX")"
 api_pid=
@@ -70,6 +68,15 @@ cleanup() {
         printf '%s\n' '==> API log' >&2
         cat -- "$api_log" >&2 || true
     fi
+    if [[ -n "$compose_project" ]]; then
+        if (( status != 0 )); then
+            compose logs --no-color postgres >&2 || true
+        fi
+        if ! compose down --volumes --timeout 10; then
+            printf 'verify: could not clean up Compose project %s\n' "$compose_project" >&2
+            if (( status == 0 )); then status=1; fi
+        fi
+    fi
     rm -f -- "$api_log" || true
     exit "$status"
 }
@@ -77,16 +84,55 @@ trap cleanup EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 
-printf '%s\n' '==> Expenditure API smoke test (PostgreSQL)'
+if [[ "$use_managed_db" == true ]]; then
+    command -v docker >/dev/null || die 'Docker with Compose v2 is required for local smoke testing.'
+    docker compose version >/dev/null || die 'Docker Compose v2 is required for local smoke testing.'
+    # The physical checkout path distinguishes worktrees; the nonce distinguishes
+    # concurrent (or interrupted) runs in the same worktree.
+    compose_project="$(python3 - "$repo_root" <<'PY'
+from hashlib import sha256
+from secrets import token_hex
+import sys
+
+print(f"bookkeeper-smoke-{sha256(sys.argv[1].encode()).hexdigest()[:12]}-{token_hex(6)}")
+PY
+)"
+    printf '==> Starting disposable PostgreSQL: %s\n' "$compose_project"
+    compose up --detach --wait --wait-timeout 60
+    db_binding="$(compose port postgres 5432)"
+    [[ "$db_binding" == 127.0.0.1:* ]] || die "Unexpected PostgreSQL port binding: $db_binding"
+    db_port="${db_binding#127.0.0.1:}"
+    valid_port "$db_port" || die "Unexpected PostgreSQL port binding: $db_binding"
+fi
+
+printf '==> Expenditure API smoke test (PostgreSQL 127.0.0.1:%s)\n' "$db_port"
 (
     cd BookKeeper.Api
     export DOTNET_ENVIRONMENT=Development ASPNETCORE_ENVIRONMENT=Development
-    export ASPNETCORE_URLS=http://127.0.0.1:5088
     # Never pass through an inherited or production database connection string.
     export ConnectionStrings__Database="Host=127.0.0.1;Port=$db_port;Database=bookkeeper_smoke;Username=bookkeeper_smoke;Password=ci-smoke-only"
-    exec dotnet bin/Release/net8.0/BookKeeper.Api.dll
+    # Configuration keys containing dots are passed as arguments, not shell variable names.
+    exec dotnet bin/Release/net8.0/BookKeeper.Api.dll \
+        --urls=http://127.0.0.1:0 \
+        --Logging:LogLevel:Microsoft.Hosting.Lifetime=Information
 ) >"$api_log" 2>&1 &
 api_pid=$!
 
-NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 python3 tests/expenditure_smoke.py
+# Kestrel binds port 0 atomically; parse the binding from this process's own log.
+api_endpoint_pattern='Now listening on: http://127\.0\.0\.1:([0-9]+)'
+api_deadline=$(( SECONDS + 45 ))
+api_port=
+while (( SECONDS < api_deadline )); do
+    kill -0 "$api_pid" 2>/dev/null || die 'The smoke API process exited during startup.'
+    listening_line="$(grep -m 1 -E "$api_endpoint_pattern" "$api_log" || true)"
+    if [[ "$listening_line" =~ $api_endpoint_pattern ]]; then
+        api_port="${BASH_REMATCH[1]}"
+        break
+    fi
+    sleep 0.2
+done
+valid_port "$api_port" || die 'The smoke API did not report a localhost listening port within 45 seconds.'
+printf '==> Smoke API: http://127.0.0.1:%s\n' "$api_port"
+
+NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 python3 tests/expenditure_smoke.py "$api_port"
 kill -0 "$api_pid" 2>/dev/null || die 'The smoke API process exited before verification completed.'

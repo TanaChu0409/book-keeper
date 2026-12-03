@@ -1,0 +1,98 @@
+name: Harness isolation validation
+
+on:
+  push:
+    branches: [chore/harness-worktree-isolation]
+
+permissions:
+  contents: read
+
+jobs:
+  concurrent-worktrees:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.x
+      - name: Build once for identical worktrees
+        run: ./harness/verify.sh quick
+      - name: Prove real smoke tests and cleanup across concurrent worktrees
+        shell: bash
+        run: |
+          export CONTROL="$(mktemp -d)"
+          export REAL_PYTHON="$(command -v python3)"
+          mkdir -p "$CONTROL/wrap"
+          cat > "$CONTROL/wrap/python3" <<'PYWRAP'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          if [[ "$1" == tests/expenditure_smoke.py ]]; then
+            printf '%s\n' "$2" > "$CONTROL/$SIDE.api"
+            deadline=$((SECONDS + 90))
+            until [[ -f "$CONTROL/$SIDE.go" ]]; do
+              ((SECONDS < deadline)) || exit 99
+              sleep 0.2
+            done
+          fi
+          exec "$REAL_PYTHON" "$@"
+          PYWRAP
+          chmod +x "$CONTROL/wrap/python3"
+          for side in a b; do
+            git worktree add --detach "$CONTROL/$side" HEAD
+            app=BookKeeper/BookKeeper/BookKeeper.Api/bin/Release
+            mkdir -p "$CONTROL/$side/$app"
+            cp -a "$app/net8.0" "$CONTROL/$side/$app/"
+          done
+          a_pid= b_pid=
+          finish() {
+            trap - EXIT
+            touch "$CONTROL/a.go" "$CONTROL/b.go"
+            [[ -z "$a_pid" ]] || wait "$a_pid" || true
+            [[ -z "$b_pid" ]] || wait "$b_pid" || true
+            cat "$CONTROL/a.log" "$CONTROL/b.log" || true
+          }
+          trap finish EXIT
+          unset BOOKKEEPER_SMOKE_DB_PORT
+          (cd "$CONTROL/a" && exec env SIDE=a PATH="$CONTROL/wrap:$PATH" ./harness/verify.sh smoke) >"$CONTROL/a.log" 2>&1 &
+          a_pid=$!
+          (cd "$CONTROL/b" && exec env SIDE=b PATH="$CONTROL/wrap:$PATH" ./harness/verify.sh smoke) >"$CONTROL/b.log" 2>&1 &
+          b_pid=$!
+          deadline=$((SECONDS + 95))
+          until [[ -s "$CONTROL/a.api" && -s "$CONTROL/b.api" ]]; do
+            ((SECONDS < deadline))
+            kill -0 "$a_pid" "$b_pid"
+            sleep 0.2
+          done
+          project() { sed -n 's/^==> Starting disposable PostgreSQL: //p' "$CONTROL/$1.log"; }
+          db() { docker compose -f "$CONTROL/$1/harness/compose.smoke.yml" -p "$(project "$1")" "${@:2}"; }
+          pa="$(project a)" pb="$(project b)"
+          [[ -n "$pa" && -n "$pb" && "$pa" != "$pb" ]]
+          va="$(docker volume ls --filter "label=com.docker.compose.project=$pa" --format '{{.Name}}')"
+          vb="$(docker volume ls --filter "label=com.docker.compose.project=$pb" --format '{{.Name}}')"
+          [[ -n "$va" && -n "$vb" && "$va" != "$vb" ]]
+          da="$(db a port postgres 5432)" dbb="$(db b port postgres 5432)"
+          [[ "$da" == 127.0.0.1:* && "$dbb" == 127.0.0.1:* && "$da" != "$dbb" ]]
+          api_a="$(cat "$CONTROL/a.api")" api_b="$(cat "$CONTROL/b.api")"
+          [[ "$api_a" != "$api_b" ]]
+          for port in "$api_a" "$api_b"; do curl --fail --silent "http://127.0.0.1:$port/swagger/index.html" >/dev/null; done
+          echo "PASS: concurrent projects, separate volumes; PostgreSQL $da / $dbb, API $api_a / $api_b"
+
+          touch "$CONTROL/a.go"
+          wait "$a_pid"; a_pid=
+          [[ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$pa")" ]]
+          [[ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$pa")" ]]
+          [[ -z "$(docker network ls -q --filter "label=com.docker.compose.project=$pa")" ]]
+          [[ -n "$(docker volume ls -q --filter "label=com.docker.compose.project=$pb")" ]]
+          db b exec -T postgres pg_isready -h 127.0.0.1 -U bookkeeper_smoke -d bookkeeper_smoke
+          curl --fail --silent "http://127.0.0.1:$api_b/swagger/index.html" >/dev/null
+          rows="$(db b exec -T postgres psql -At -U bookkeeper_smoke -d bookkeeper_smoke -c 'SELECT count(*) FROM bookkeeper.expenditures')"
+          [[ "$rows" == 0 ]]
+          echo "PASS: A cleanup removed only A; B's database and API still respond"
+
+          touch "$CONTROL/b.go"
+          wait "$b_pid"; b_pid=
+          [[ -z "$(docker ps -aq --filter "label=com.docker.compose.project=$pb")" ]]
+          [[ -z "$(docker volume ls -q --filter "label=com.docker.compose.project=$pb")" ]]
+          [[ -z "$(docker network ls -q --filter "label=com.docker.compose.project=$pb")" ]]
+          echo "PASS: both real HTTP smoke tests passed, and both projects were cleaned"
