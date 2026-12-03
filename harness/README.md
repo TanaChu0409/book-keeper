@@ -1,6 +1,6 @@
 # BookKeeper Harness 驗證
 
-本機、Codex 和 GitHub Actions 使用同一支 `verify.sh`。在 repo 根目錄以 Bash 執行（Windows 可用 WSL；Git Bash 需能執行 `dotnet` 和 `python3`）。
+本機、Codex 和 GitHub Actions 使用同一支 `verify.sh`。從 repo 根目錄用 Bash 執行（Windows 建議 WSL 及 Docker Desktop 的 WSL 整合）。
 
 ## 快速檢查
 
@@ -14,21 +14,27 @@
 
 ## PostgreSQL smoke test
 
-需要 Python 3、前一步的 Release build，以及新的 PostgreSQL 17.2 測試資料庫。以下是可丟棄的本機 Docker 範例；帳密僅供測試：
+本機需要 Python 3、Docker Compose v2（支援 `up --wait`）和前一步的 Release build：
 
 ```bash
-docker run --rm -d --name bookkeeper-smoke \
-  -p 127.0.0.1:55432:5432 \
-  -e POSTGRES_DB=bookkeeper_smoke -e POSTGRES_USER=bookkeeper_smoke \
-  -e POSTGRES_PASSWORD=ci-smoke-only postgres:17.2
-
-# 若還沒 ready，稍後再執行這一行。
-docker exec bookkeeper-smoke pg_isready -h 127.0.0.1 -U bookkeeper_smoke -d bookkeeper_smoke
-
-BOOKKEEPER_SMOKE_DB_PORT=55432 ./harness/verify.sh smoke
-docker stop bookkeeper-smoke
+./harness/verify.sh quick
+./harness/verify.sh smoke
 ```
 
-驗證沿用既有的 HTTP 測試：註冊、建標籤、新增支出並讀回。腳本只會使用指定 port 上的本機測試資料庫，不會沿用外部連線字串。API 會暫時占用 `127.0.0.1:5088`，結束時由腳本停止；失敗時 API 日誌會輸出到 stderr。測試會寫入資料，不要指向需保留的資料庫。
+預設會為每次執行建立獨立的 Compose project、PostgreSQL 17.2 和資料卷。project 名稱含 worktree 識別碼及每次執行的隨機值。同一台電腦的不同 worktree 可並行，Docker 與 Kestrel 各自分配 loopback port，不佔用固定 port。測試會透過 HTTP 註冊、建標籤、新增支出並讀回。
 
-GitHub Actions 使用同一套指令，由 job 的 PostgreSQL service 提供測試資料庫，並保持原有的觸發設定與 `main` 專用 Publish 步驟。
+不論成功或失敗，腳本都會停止自己的 API，並移除該次 Compose project 的容器、網路和測試資料卷。失敗會輸出診斷日誌。若因強制中斷或 Docker 失聯而未能自動清理，請在原 worktree 根目錄，使用該次輸出的完整 project 名稱：
+
+```bash
+docker compose -f harness/compose.smoke.yml -p 'bookkeeper-smoke-實際名稱' down --volumes
+```
+
+### 已有暫用 PostgreSQL（包括 CI）
+
+GitHub Actions 繼續使用原來的 PostgreSQL service；設定 `BOOKKEEPER_SMOKE_DB_PORT` 時腳本會沿用它，不會建立或停止任何 Compose 資源。也可在本機用此模式測試：
+
+```bash
+BOOKKEEPER_SMOKE_DB_PORT=55432 ./harness/verify.sh smoke
+```
+
+只支援 loopback 上的暫用 `bookkeeper_smoke` 資料庫、同名使用者及測試專用密碼 `ci-smoke-only`。腳本不會沿用外部連線字串。請勿指向含有需保留資料的 PostgreSQL；啟動 API 時會套用 migrations，並由測試寫入資料。

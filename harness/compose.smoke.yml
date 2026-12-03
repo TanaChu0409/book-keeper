@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:17.2
+    environment:
+      POSTGRES_DB: bookkeeper_smoke
+      POSTGRES_USER: bookkeeper_smoke
+      POSTGRES_PASSWORD: ci-smoke-only
+    ports:
+      - target: 5432
+        host_ip: 127.0.0.1
+        protocol: tcp
+    volumes:
+      - smoke_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "bookkeeper_smoke", "-d", "bookkeeper_smoke"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+volumes:
+  smoke_data:
