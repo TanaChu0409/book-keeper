@@ -1,0 +1,2 @@
+# Bash scripts must keep LF when checked out with core.autocrlf on Windows.
+/harness/*.sh text eol=lf

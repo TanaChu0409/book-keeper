@@ -91,6 +91,10 @@ dotnet run --project BookKeeper.Api/BookKeeper.Api.csproj
 
 3. 開發環境會自動套用資料庫 Migrations
 
+## 開發驗證
+
+本機與 GitHub Actions 共用 [Harness 驗證入口](harness/README.md)：`./harness/verify.sh quick` 執行 .NET 檢查，`./harness/verify.sh smoke` 執行 PostgreSQL API 測試。
+
 ## 資料庫管理
 
 ### Migration 操作
