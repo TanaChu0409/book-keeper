@@ -29,7 +29,8 @@ if [[ "$1" == quick ]]; then
     printf '%s\n' '==> Build (Release)'
     dotnet build BookKeeper.sln --configuration Release --no-restore
     printf '%s\n' '==> Test (Release)'
-    dotnet test BookKeeper.sln --configuration Release --no-restore --no-build
+    dotnet test BookKeeper.sln --configuration Release --no-restore --no-build \
+        --collect "XPlat Code Coverage" --results-directory "$repo_root/artifacts/test-results"
     exit 0
 fi
 

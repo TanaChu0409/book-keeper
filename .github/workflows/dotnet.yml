@@ -39,6 +39,13 @@ jobs:
       - name: Quick verification
         run: ./harness/verify.sh quick
 
+      - name: Upload xUnit coverage report
+        uses: actions/upload-artifact@v4
+        with:
+          name: bookkeeper-xunit-coverage
+          path: artifacts/test-results/**/coverage.cobertura.xml
+          if-no-files-found: error
+
       - name: Expenditure API smoke test (PostgreSQL)
         timeout-minutes: 3
         env:
