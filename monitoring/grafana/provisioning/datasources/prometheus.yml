@@ -1,0 +1,9 @@
+apiVersion: 1
+datasources:
+  - name: BookKeeper Prometheus
+    uid: bookkeeper-prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: true
+    editable: false

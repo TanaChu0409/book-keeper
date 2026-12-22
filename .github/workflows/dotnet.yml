@@ -90,6 +90,10 @@ jobs:
           BOOKKEEPER_SMOKE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
         run: ./harness/verify.sh health
 
+      - name: Optional self-hosted monitoring stack
+        timeout-minutes: 12
+        run: ./harness/verify.sh monitoring
+
       - name: Publish
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         working-directory: BookKeeper/BookKeeper

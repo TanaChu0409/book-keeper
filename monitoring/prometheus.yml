@@ -1,0 +1,44 @@
+global:
+  scrape_interval: 2s
+  scrape_timeout: 1s
+
+scrape_configs:
+  - job_name: bookkeeper-api
+    static_configs:
+      - targets: ["collector:8889"]
+    # Only these aggregate histogram series enter the application metric store.
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'http_server_request_duration_seconds_(bucket|count|sum)'
+        action: keep
+  - job_name: collector-health
+    static_configs:
+      - targets: ["collector:8888"]
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'otelcol_exporter_sent_(spans|log_records)(_total)?'
+        action: keep
+  - job_name: bookkeeper-health
+    scrape_interval: 5s
+    scrape_timeout: 4s
+    metrics_path: /probe
+    params:
+      module: [bookkeeper_http]
+    static_configs:
+      - targets: ["http://api:8080/health/live"]
+        labels:
+          probe: live
+      - targets: ["http://api:8080/health/ready"]
+        labels:
+          probe: ready
+    relabel_configs:
+      - source_labels: [__address__]
+        target_label: __param_target
+      - source_labels: [probe]
+        target_label: instance
+      - target_label: __address__
+        replacement: blackbox:9115
+    metric_relabel_configs:
+      - source_labels: [__name__]
+        regex: 'probe_success|probe_http_status_code'
+        action: keep
