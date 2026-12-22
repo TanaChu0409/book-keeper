@@ -2,11 +2,12 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' 'Usage: harness/verify.sh {quick|coverage|smoke|observability}' \
+    printf '%s\n' 'Usage: harness/verify.sh {quick|coverage|smoke|observability|negative}' \
         '  quick  Restore, build, and run the solution tests in Release mode.' \
         '  coverage  Run unit and PostgreSQL tests and enforce 80% API line coverage.' \
         '  smoke  Test the built API against disposable PostgreSQL (Compose by default).' \
-        '  observability  Verify real OTLP traces, metrics and logs with disposable PostgreSQL.'
+        '  observability  Verify real OTLP traces, metrics and logs with disposable PostgreSQL.' \
+        '  negative  Prove the coverage, database and observability gates fail closed.'
 }
 
 die() {
@@ -16,7 +17,7 @@ die() {
 
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
-    quick|coverage|smoke|observability) ;;
+    quick|coverage|smoke|observability|negative) ;;
     *) usage >&2; exit 2 ;;
 esac
 [[ $# -eq 1 ]] || { usage >&2; exit 2; }
@@ -126,11 +127,22 @@ if [[ "$1" == coverage ]]; then
     exit 0
 fi
 
+if [[ "$1" == negative ]]; then
+    python3 "$repo_root/harness/negative_checks.py" "$db_port"
+    exit 0
+fi
+
 if [[ "$1" == observability ]]; then
+    observability_args=()
+    case "${BOOKKEEPER_HARNESS_TEST_WITHHOLD_METRICS:-0}" in
+        0) ;;
+        1) observability_args+=(--withhold-metrics) ;;
+        *) die 'Invalid observability fault injection setting.' ;;
+    esac
     observability_venv="$(mktemp -d "${TMPDIR:-/tmp}/bookkeeper-otlp.XXXXXX")"
     python3 -m venv "$observability_venv"
     "$observability_venv/bin/python" -m pip install --disable-pip-version-check -r "$repo_root/harness/observability-requirements.txt"
-    PYTHONDONTWRITEBYTECODE=1 NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 "$observability_venv/bin/python" tests/observability_smoke.py "$db_port"
+    PYTHONDONTWRITEBYTECODE=1 NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 "$observability_venv/bin/python" tests/observability_smoke.py "$db_port" "${observability_args[@]}"
     exit 0
 fi
 
