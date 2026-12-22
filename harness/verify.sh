@@ -2,12 +2,13 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' 'Usage: harness/verify.sh {quick|coverage|smoke|observability|negative}' \
+    printf '%s\n' 'Usage: harness/verify.sh {quick|coverage|smoke|observability|negative|health}' \
         '  quick  Restore, build, and run the solution tests in Release mode.' \
         '  coverage  Run unit and PostgreSQL tests and enforce 80% API line coverage.' \
         '  smoke  Test the built API against disposable PostgreSQL (Compose by default).' \
         '  observability  Verify real OTLP traces, metrics and logs with disposable PostgreSQL.' \
-        '  negative  Prove the coverage, database and observability gates fail closed.'
+        '  negative  Prove the coverage, database and observability gates fail closed.' \
+        '  health  Verify liveness, PostgreSQL readiness and dependency timeout.'
 }
 
 die() {
@@ -17,7 +18,7 @@ die() {
 
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
-    quick|coverage|smoke|observability|negative) ;;
+    quick|coverage|smoke|observability|negative|health) ;;
     *) usage >&2; exit 2 ;;
 esac
 [[ $# -eq 1 ]] || { usage >&2; exit 2; }
@@ -124,6 +125,11 @@ if [[ "$1" == coverage ]]; then
     reports=("$results_dir"/*/coverage.cobertura.xml)
     [[ ${#reports[@]} -eq 1 ]] || die "Expected one API coverage report in $results_dir."
     python3 "$repo_root/harness/check_coverage.py" "${reports[0]}"
+    exit 0
+fi
+
+if [[ "$1" == health ]]; then
+    NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 python3 tests/health_smoke.py "$db_port"
     exit 0
 fi
 

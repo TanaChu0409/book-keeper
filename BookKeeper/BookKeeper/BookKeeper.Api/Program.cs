@@ -1,6 +1,7 @@
 ﻿using BookKeeper.Api;
 using BookKeeper.Api.Endpoints;
 using BookKeeper.Api.Extensions;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 
@@ -32,5 +33,17 @@ app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapEndpoints();
+
+// Liveness checks only the running HTTP application; readiness checks dependencies.
+// The default response writes only the aggregate status, never the check's details.
+app.MapHealthChecks("/health/live", new HealthCheckOptions
+{
+    Predicate = _ => false
+}).AllowAnonymous();
+
+app.MapHealthChecks("/health/ready", new HealthCheckOptions
+{
+    Predicate = registration => registration.Tags.Contains("ready")
+}).AllowAnonymous();
 
 await app.RunAsync();

@@ -70,3 +70,18 @@ CI 同樣執行此命令，不更動 PR merge result check 名稱、原本的 sm
 - 使用真實 `verify.sh observability` 執行支出新增/讀回及 OTLP 匯出。測試專用 fault injection 在隔離 receiver 接收並解碼實際 HTTP metrics 後刻意不交給驗證器，其餘訊號照常。必須只因 POST/GET HTTP duration metrics 不足而非零退出；不能把任意錯誤視為預期成功。
 
 負向檢查均要求正確失敗原因，測試 harness 本身失敗會使 CI 紅燈。正向 quick、coverage、smoke、observability 仍獨立執行；正常 observability 不注入故障。原始診斷內容不外流，僅輸出預期測試結果。
+
+## Health checks：Liveness 與 Readiness
+
+```bash
+./harness/verify.sh quick
+./harness/verify.sh health
+```
+
+此檢查以 Production-mode API 程序、隨機 loopback port 與 disposable PostgreSQL 驗證實際 HTTP probe。不執行 Production migration、不連線正式資料庫。正常資料庫時兩端點都是 HTTP 200；連線拒絕或 TCP 連線後無 PostgreSQL 握手時，readiness 必須在測試的 6 秒上限內回 HTTP 503，liveness 前後仍回 HTTP 200。故障使用本次程序保留的獨立 TCP port，不停止共用 PostgreSQL。
+
+- `GET /health/live`：只檢查 API HTTP 程序，不依賴資料庫。
+- `GET /health/ready`：以設定中的 PostgreSQL 連線執行唯讀 `SELECT 1`，連線/指令 timeout 各 2 秒、整體 health-check cancellation budget 3 秒。不檢查 migration 完整性、背景工作或商業資料。
+- 成功回傳 `Healthy`，失敗 `Unhealthy`，純文字，不回傳連線字串、主機、例外或帳務內容。使用匿名 probe，禁止快取；正式部署應僅讓必要的監控/負載平衡器存取，依部署 TLS/反向代理設定使用正確的 probe scheme。
+
+CI 保留原有六項檢查；此新增步驟同時納入 main push 與 PR merge result。

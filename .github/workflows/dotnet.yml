@@ -84,6 +84,12 @@ jobs:
           BOOKKEEPER_SMOKE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
         run: ./harness/verify.sh negative
 
+      - name: API health probes (liveness and PostgreSQL readiness)
+        timeout-minutes: 4
+        env:
+          BOOKKEEPER_SMOKE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: ./harness/verify.sh health
+
       - name: Publish
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         working-directory: BookKeeper/BookKeeper

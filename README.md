@@ -121,6 +121,14 @@ docker exec -it bookkeeper.database psql -U postgres -d bookkeeper
 
 ## API 端點參考
 
+### Health（健康檢查）
+| HTTP | 端點 | 功能 |
+|------|------|------|
+| GET | `/health/live` | API 程序可回應（不查 PostgreSQL） |
+| GET | `/health/ready` | 確認 PostgreSQL 可執行唯讀 SELECT 1；不可用時回 503 |
+
+只回傳 `Healthy` / `Unhealthy`，無敏感詳細資料。部署探針應分別使用 live / ready，避免資料庫故障導致不必要的 API 重啟。[本機及 CI 驗證方式](harness/README.md#health-checksliveness-與-readiness)。
+
 ### Auth（認證）
 | HTTP | 端點 | 功能 |
 |------|------|------|
