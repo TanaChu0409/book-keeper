@@ -3,6 +3,7 @@ using System.Text;
 using BookKeeper.Api.Clock;
 using BookKeeper.Api.Database;
 using BookKeeper.Api.Endpoints;
+using BookKeeper.Api.Health;
 using BookKeeper.Api.Middleware;
 using BookKeeper.Api.Services;
 using BookKeeper.Api.Settings;
@@ -44,6 +45,8 @@ public static class DependencyInjection
         });
 
         builder.Services.AddResponseCaching();
+        builder.Services.AddHealthChecks()
+            .AddCheck<PostgreSqlReadinessCheck>("postgresql", tags: ["ready"], timeout: TimeSpan.FromSeconds(3));
 
         Assembly assembly = typeof(Program).Assembly;
 
