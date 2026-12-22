@@ -2,10 +2,11 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' 'Usage: harness/verify.sh {quick|coverage|smoke}' \
+    printf '%s\n' 'Usage: harness/verify.sh {quick|coverage|smoke|observability}' \
         '  quick  Restore, build, and run the solution tests in Release mode.' \
         '  coverage  Run unit and PostgreSQL tests and enforce 80% API line coverage.' \
-        '  smoke  Test the built API against disposable PostgreSQL (Compose by default).'
+        '  smoke  Test the built API against disposable PostgreSQL (Compose by default).' \
+        '  observability  Verify real OTLP traces, metrics and logs with disposable PostgreSQL.'
 }
 
 die() {
@@ -15,7 +16,7 @@ die() {
 
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
-    quick|coverage|smoke) ;;
+    quick|coverage|smoke|observability) ;;
     *) usage >&2; exit 2 ;;
 esac
 [[ $# -eq 1 ]] || { usage >&2; exit 2; }
@@ -59,6 +60,7 @@ compose() {
 
 api_log="$(mktemp "${TMPDIR:-/tmp}/bookkeeper-api.XXXXXX")"
 api_pid=
+observability_venv=
 cleanup() {
     status=$?
     trap - EXIT
@@ -78,6 +80,9 @@ cleanup() {
             printf 'verify: could not clean up Compose project %s\n' "$compose_project" >&2
             if (( status == 0 )); then status=1; fi
         fi
+    fi
+    if [[ -n "$observability_venv" ]]; then
+        rm -rf -- "$observability_venv" || true
     fi
     rm -f -- "$api_log" || true
     exit "$status"
@@ -118,6 +123,14 @@ if [[ "$1" == coverage ]]; then
     reports=("$results_dir"/*/coverage.cobertura.xml)
     [[ ${#reports[@]} -eq 1 ]] || die "Expected one API coverage report in $results_dir."
     python3 "$repo_root/harness/check_coverage.py" "${reports[0]}"
+    exit 0
+fi
+
+if [[ "$1" == observability ]]; then
+    observability_venv="$(mktemp -d "${TMPDIR:-/tmp}/bookkeeper-otlp.XXXXXX")"
+    python3 -m venv "$observability_venv"
+    "$observability_venv/bin/python" -m pip install --disable-pip-version-check -r "$repo_root/harness/observability-requirements.txt"
+    PYTHONDONTWRITEBYTECODE=1 NO_PROXY=127.0.0.1 no_proxy=127.0.0.1 "$observability_venv/bin/python" tests/observability_smoke.py "$db_port"
     exit 0
 fi
 

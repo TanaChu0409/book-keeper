@@ -44,3 +44,14 @@ BOOKKEEPER_SMOKE_DB_PORT=55432 ./harness/verify.sh smoke
 先執行 `./harness/verify.sh quick` 編譯 Release，再執行 `./harness/verify.sh coverage`。與 smoke 一樣，預設為本次執行建立獨立 PostgreSQL；CI 會沿用現有的測試資料庫。coverage 會在同一次 xUnit 執行中收集單元測試與 PostgreSQL 整合測試的覆蓋率，輸出 Cobertura 到 `artifacts/test-results/`，並檢查整個 `BookKeeper.Api` assembly 的行覆蓋率至少 80%。不排除遷移檔；測試專案本身不計入。分支覆蓋率會另外顯示，不列入門檻。
 
 CI 的 `bookkeeper-xunit-coverage` artifact 可下載完整報告。原有黑箱 smoke test 仍會以獨立程序驗證 API；它不灌入 xUnit 覆蓋率數字。
+
+## Observability smoke test (OTLP)
+
+```bash
+./harness/verify.sh quick
+./harness/verify.sh observability
+```
+
+沿用 smoke 的隔離 PostgreSQL（CI service 或本次 Compose project），需要 Python 3、venv、pip 及套件下載。使用暫時 venv 安裝固定版本 OTLP protobuf parser；每次以獨立 loopback 隨機 port 啟動記憶體內的 OTLP/HTTP receiver。API 真實執行註冊、標籤、新增支出及讀回，並匯出至 receiver。驗證 POST 和 GET 各自的 HTTP server trace、同 Trace ID/parent chain 下的 PostgreSQL span、HTTP request duration histogram 以及相同 Trace/Span ID 的 endpoint 執行完成日誌。所有接收的三種信號均檢查 synthetic 帳號、金鑰、token、支出名稱、金額與日期等 sentinel；不輸出原始 telemetry，不保留檔案。此測試只驗證走過的合成流程及其資料，不代表所有 production telemetry 或告警策略已驗證。失敗會回傳非零退出碼，指出缺少的訊號；原始 API/receiver 內容不會被輸出。
+
+CI 同樣執行此命令，不更動 PR merge result check 名稱、原本的 smoke、80% API coverage 或 Publish 條件。
