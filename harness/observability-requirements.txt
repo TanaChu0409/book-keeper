@@ -1,0 +1,2 @@
+opentelemetry-proto==1.31.0
+protobuf==5.29.6
