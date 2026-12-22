@@ -78,6 +78,12 @@ jobs:
           BOOKKEEPER_SMOKE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
         run: ./harness/verify.sh observability
 
+      - name: Harness negative checks
+        timeout-minutes: 5
+        env:
+          BOOKKEEPER_SMOKE_DB_PORT: ${{ job.services.postgres.ports[5432] }}
+        run: ./harness/verify.sh negative
+
       - name: Publish
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         working-directory: BookKeeper/BookKeeper

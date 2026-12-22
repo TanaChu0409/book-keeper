@@ -55,3 +55,18 @@ CI 的 `bookkeeper-xunit-coverage` artifact 可下載完整報告。原有黑箱
 沿用 smoke 的隔離 PostgreSQL（CI service 或本次 Compose project），需要 Python 3、venv、pip 及套件下載。使用暫時 venv 安裝固定版本 OTLP protobuf parser；每次以獨立 loopback 隨機 port 啟動記憶體內的 OTLP/HTTP receiver。API 真實執行註冊、標籤、新增支出及讀回，並匯出至 receiver。驗證 POST 和 GET 各自的 HTTP server trace、同 Trace ID/parent chain 下的 PostgreSQL span、HTTP request duration histogram 以及相同 Trace/Span ID 的 endpoint 執行完成日誌。所有接收的三種信號均檢查 synthetic 帳號、金鑰、token、支出名稱、金額與日期等 sentinel；不輸出原始 telemetry，不保留檔案。此測試只驗證走過的合成流程及其資料，不代表所有 production telemetry 或告警策略已驗證。失敗會回傳非零退出碼，指出缺少的訊號；原始 API/receiver 內容不會被輸出。
 
 CI 同樣執行此命令，不更動 PR merge result check 名稱、原本的 smoke、80% API coverage 或 Publish 條件。
+
+## 負向驗證（確認 Harness 真的阻擋錯誤）
+
+```bash
+./harness/verify.sh quick
+./harness/verify.sh negative
+```
+
+此入口沿用本次獨立 PostgreSQL（或指定的 CI 暫用 service）、不更動任何外部服務，確認三個實際驗證器的預期失敗：
+
+- 用合成 Cobertura report 執行真實 `check_coverage.py`：80.00% 邊界必須成功、79.99% 必須非零且對應低於門檻的診斷。
+- 隨機保留一個 loopback TCP port、不啟動 listener，透過原本 `verify.sh smoke` 實際啟動 API 並確認 PostgreSQL connection refused 與啟動失敗。真實測試資料庫不會被停止。
+- 使用真實 `verify.sh observability` 執行支出新增/讀回及 OTLP 匯出。測試專用 fault injection 在隔離 receiver 接收並解碼實際 HTTP metrics 後刻意不交給驗證器，其餘訊號照常。必須只因 POST/GET HTTP duration metrics 不足而非零退出；不能把任意錯誤視為預期成功。
+
+負向檢查均要求正確失敗原因，測試 harness 本身失敗會使 CI 紅燈。正向 quick、coverage、smoke、observability 仍獨立執行；正常 observability 不注入故障。原始診斷內容不外流，僅輸出預期測試結果。
