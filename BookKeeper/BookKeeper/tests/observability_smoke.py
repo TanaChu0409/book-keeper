@@ -28,7 +28,9 @@ MAX_BODY = 16 * 1024 * 1024
 class Receiver(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self):
+    def __init__(self, withhold_metrics=False):
+        self.withhold_metrics = withhold_metrics
+        self.withheld_valid_metrics = False
         super().__init__(("127.0.0.1", 0), Handler)
         self.messages = {path: [] for path in REQUESTS}
         self.lock = threading.Lock()
@@ -56,7 +58,17 @@ class Handler(BaseHTTPRequestHandler):
             message = REQUESTS[self.path]()
             message.ParseFromString(self.rfile.read(length))
             with self.server.lock:
-                self.server.messages[self.path].append(message)
+                if self.path == "/v1/metrics" and self.server.withhold_metrics:
+                    has_http_metric = any(
+                        metric.name == "http.server.request.duration" and metric.HasField("histogram")
+                        for scope in scopes([message], "resource_metrics", "scope_metrics")
+                        for metric in scope.metrics
+                    )
+                    if has_http_metric and not self.server.withheld_valid_metrics:
+                        self.server.withheld_valid_metrics = True
+                        print("Controlled fault: withheld a valid OTLP metrics export.", flush=True)
+                else:
+                    self.server.messages[self.path].append(message)
         except Exception:
             with self.server.lock:
                 self.server.errors += 1
@@ -184,10 +196,12 @@ def wait_for_binding(process, api_log):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("db_port", type=int)
+    parser.add_argument("--withhold-metrics", action="store_true",
+                        help="Negative-test fault: acknowledge but withhold metrics from validation")
     args = parser.parse_args()
     if not 1 <= args.db_port <= 65535:
         parser.error("invalid test DB port")
-    receiver = Receiver()
+    receiver = Receiver(withhold_metrics=args.withhold_metrics)
     worker = threading.Thread(target=receiver.serve_forever, daemon=True)
     worker.start()
     # Never inherit external OTLP destinations, credentials, sampling or resource overrides.
@@ -216,7 +230,7 @@ def main():
             try:
                 port = wait_for_binding(process, api_log)
                 markers = run_flow(f"http://127.0.0.1:{port}", trace_ids)
-                deadline = time.monotonic() + 30
+                deadline = time.monotonic() + (10 if args.withhold_metrics else 30)
                 while True:
                     snapshot = receiver.snapshot()
                     assert_private(snapshot, [*markers, signing_key])
