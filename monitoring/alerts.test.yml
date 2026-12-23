@@ -1,0 +1,834 @@
+{
+  "rule_files": [
+    "/etc/prometheus/alerts.yml"
+  ],
+  "evaluation_interval": "1m",
+  "tests": [
+    {
+      "name": "healthy idle, no business data",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "up{job=\"bookkeeper-api\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"collector-health\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"alertmanager\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_http_status_code{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "200+0x10"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperApiUnreachable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperDatabaseNotReady",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighErrorRatio",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighLatency",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperMonitoringDataMissing",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "healthy low-volume failure and latency do not alert",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "up{job=\"bookkeeper-api\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"collector-health\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"alertmanager\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_http_status_code{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "200+0x10"
+        },
+        {
+          "series": "http_server_request_duration_seconds_count{job=\"bookkeeper-api\",http_response_status_code=\"500\"}",
+          "values": "0+1x10"
+        },
+        {
+          "series": "http_server_request_duration_seconds_bucket{job=\"bookkeeper-api\",le=\"0.1\"}",
+          "values": "0+0x10"
+        },
+        {
+          "series": "http_server_request_duration_seconds_bucket{job=\"bookkeeper-api\",le=\"2\"}",
+          "values": "0+1x10"
+        },
+        {
+          "series": "http_server_request_duration_seconds_bucket{job=\"bookkeeper-api\",le=\"+Inf\"}",
+          "values": "0+1x10"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperApiUnreachable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperDatabaseNotReady",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighErrorRatio",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighLatency",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperMonitoringDataMissing",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "healthy sustained business traffic",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "up{job=\"bookkeeper-api\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"collector-health\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"alertmanager\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_http_status_code{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "200+0x10"
+        },
+        {
+          "series": "http_server_request_duration_seconds_count{job=\"bookkeeper-api\",http_response_status_code=\"200\"}",
+          "values": "0+20x10"
+        },
+        {
+          "series": "http_server_request_duration_seconds_bucket{job=\"bookkeeper-api\",le=\"0.1\"}",
+          "values": "0+20x10"
+        },
+        {
+          "series": "http_server_request_duration_seconds_bucket{job=\"bookkeeper-api\",le=\"2\"}",
+          "values": "0+20x10"
+        },
+        {
+          "series": "http_server_request_duration_seconds_bucket{job=\"bookkeeper-api\",le=\"+Inf\"}",
+          "values": "0+20x10"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperApiUnreachable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperDatabaseNotReady",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighErrorRatio",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighLatency",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperMonitoringDataMissing",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "API down without DB false positive",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "up{job=\"bookkeeper-api\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"collector-health\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"alertmanager\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "0+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "0+0x10"
+        },
+        {
+          "series": "probe_http_status_code{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "0+0x10"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperApiUnreachable",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "critical"
+              },
+              "exp_annotations": {
+                "summary": "API liveness probe failed"
+              }
+            }
+          ]
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperDatabaseNotReady",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighErrorRatio",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighLatency",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperMonitoringDataMissing",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "DB readiness 503 while alive",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "up{job=\"bookkeeper-api\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"collector-health\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"alertmanager\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "0+0x10"
+        },
+        {
+          "series": "probe_http_status_code{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "503+0x10"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperApiUnreachable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperDatabaseNotReady",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "critical"
+              },
+              "exp_annotations": {
+                "summary": "API is alive but PostgreSQL readiness returned 503"
+              }
+            }
+          ]
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighErrorRatio",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighLatency",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperMonitoringDataMissing",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "probe recovery",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "up{job=\"bookkeeper-api\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"collector-health\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"alertmanager\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "0+0x4 1+0x5"
+        },
+        {
+          "series": "probe_http_status_code{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "503+0x4 200+0x5"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperApiUnreachable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperDatabaseNotReady",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighErrorRatio",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighLatency",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperMonitoringDataMissing",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "sustained high 5xx ratio",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "up{job=\"bookkeeper-api\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"collector-health\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"alertmanager\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_http_status_code{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "200+0x10"
+        },
+        {
+          "series": "http_server_request_duration_seconds_count{job=\"bookkeeper-api\",http_response_status_code=\"200\"}",
+          "values": "0+10x10"
+        },
+        {
+          "series": "http_server_request_duration_seconds_count{job=\"bookkeeper-api\",http_response_status_code=\"500\"}",
+          "values": "0+10x10"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperApiUnreachable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperDatabaseNotReady",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighErrorRatio",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "warning"
+              },
+              "exp_annotations": {
+                "summary": "HTTP 5xx ratio exceeds 5% with at least 20 requests in five minutes"
+              }
+            }
+          ]
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighLatency",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperMonitoringDataMissing",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "sustained high latency",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "up{job=\"bookkeeper-api\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"collector-health\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"alertmanager\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_http_status_code{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "200+0x10"
+        },
+        {
+          "series": "http_server_request_duration_seconds_count{job=\"bookkeeper-api\",http_response_status_code=\"200\"}",
+          "values": "0+20x10"
+        },
+        {
+          "series": "http_server_request_duration_seconds_bucket{job=\"bookkeeper-api\",le=\"0.1\"}",
+          "values": "0+0x10"
+        },
+        {
+          "series": "http_server_request_duration_seconds_bucket{job=\"bookkeeper-api\",le=\"2\"}",
+          "values": "0+20x10"
+        },
+        {
+          "series": "http_server_request_duration_seconds_bucket{job=\"bookkeeper-api\",le=\"+Inf\"}",
+          "values": "0+20x10"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperApiUnreachable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperDatabaseNotReady",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighErrorRatio",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighLatency",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "warning"
+              },
+              "exp_annotations": {
+                "summary": "API P95 exceeds one second with at least 20 requests in five minutes"
+              }
+            }
+          ]
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperMonitoringDataMissing",
+          "exp_alerts": []
+        }
+      ]
+    },
+    {
+      "name": "collector scrape failed",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "up{job=\"bookkeeper-api\"}",
+          "values": "0+0x10"
+        },
+        {
+          "series": "up{job=\"collector-health\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"alertmanager\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_http_status_code{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "200+0x10"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperApiUnreachable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperDatabaseNotReady",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighErrorRatio",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighLatency",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperMonitoringDataMissing",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "warning"
+              },
+              "exp_annotations": {
+                "summary": "Monitoring scrape failed or required probe data is missing"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "missing readiness probe data",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "up{job=\"bookkeeper-api\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"collector-health\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"alertmanager\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_http_status_code{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "200+0x10"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperApiUnreachable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperDatabaseNotReady",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighErrorRatio",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighLatency",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperMonitoringDataMissing",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "warning"
+              },
+              "exp_annotations": {
+                "summary": "Monitoring scrape failed or required probe data is missing"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "missing monitoring target",
+      "interval": "1m",
+      "input_series": [
+        {
+          "series": "up{job=\"bookkeeper-api\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"alertmanager\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "up{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"live\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_success{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "1+0x10"
+        },
+        {
+          "series": "probe_http_status_code{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "values": "200+0x10"
+        }
+      ],
+      "alert_rule_test": [
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperApiUnreachable",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperDatabaseNotReady",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighErrorRatio",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperHighLatency",
+          "exp_alerts": []
+        },
+        {
+          "eval_time": "10m",
+          "alertname": "BookKeeperMonitoringDataMissing",
+          "exp_alerts": [
+            {
+              "exp_labels": {
+                "severity": "warning"
+              },
+              "exp_annotations": {
+                "summary": "Monitoring scrape failed or required probe data is missing"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

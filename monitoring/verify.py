@@ -89,6 +89,12 @@ def run():
     auth = {"Authorization": "Basic " + base64.b64encode(f"admin:{password}".encode()).decode()}
     traffic_started = False
     try:
+        rules_test = compose(project, env, "run", "--rm", "--no-deps", "--entrypoint", "/bin/promtool",
+                             "prometheus", "test", "rules", "/etc/prometheus/alerts.test.yml", timeout=180, check=False)
+        if rules_test.returncode != 0:
+            print(rules_test.stdout)
+            raise AssertionError("promtool alert rule tests failed.")
+        print("PASS: promtool rule tests: healthy/no data, low traffic, API down, DB 503, recovery, 5xx, P95 and scrape missing.", flush=True)
         compose(project, env, "up", "-d", timeout=360)
         api = port(project, env, "api", 8080)
         grafana = port(project, env, "grafana", 3000)
@@ -124,6 +130,39 @@ def run():
         def panel(name):
             return number(expressions[name])
 
+        def events():
+            result = compose(project, env, "exec", "-T", "alert-receiver", "python", "-c",
+                             "from urllib.request import urlopen; print(urlopen('http://127.0.0.1:8080/events', timeout=4).read().decode())",
+                             timeout=10, check=False)
+            if result.returncode:
+                raise RuntimeError("Local alert receiver unavailable.")
+            return json.loads(result.stdout)
+
+        def active_alerts():
+            return {alert["labels"]["alertname"] for alert in prom("alerts", {})["alerts"]}
+
+        def notification(name, status, before):
+            key = f"{name}:{status}"
+            return events().get(key, 0) > before.get(key, 0)
+
+        def alert_cycle(name, fault, restore, fault_check, recovery_check):
+            before = events()
+            fault()
+            eventually(f"{name} fault observed", fault_check)
+            eventually(f"{name} firing delivered by Alertmanager",
+                       lambda: notification(name, "firing", before), seconds=100)
+            if name not in active_alerts():
+                raise AssertionError(f"{name} delivered but not active in Prometheus.")
+            print(f"PASS: {name} firing delivered to local receiver.", flush=True)
+            before = events()
+            restore()
+            eventually(f"{name} recovery observed", recovery_check)
+            eventually(f"{name} resolved delivered by Alertmanager",
+                       lambda: notification(name, "resolved", before), seconds=100)
+            if name in active_alerts():
+                raise AssertionError(f"{name} resolved but still active in Prometheus.")
+            print(f"PASS: {name} resolved delivered to local receiver.", flush=True)
+
         health_names = PANEL_TITLES[-2:]
         eventually("real healthy API and DB probe samples",
                    lambda: all(panel(name) == 1 for name in health_names))
@@ -131,6 +170,20 @@ def run():
         if any(query(expressions[name]) for name in PANEL_TITLES[:3]):
             raise AssertionError("Business panels must return no data before API traffic (health probes excluded).")
         print("PASS: authenticated Grafana provisioned five panels; healthy probes visible, no business data before traffic.", flush=True)
+
+        # Allow the full health-alert dwell time with healthy probes and no traffic.
+        eventually("local notification sink ready", lambda: isinstance(events(), dict))
+        eventually("monitoring scrape targets healthy", lambda: number('count(up == 1)') == 5)
+        # Check the Grafana provisioned Alertmanager data source via the authenticated proxy.
+        alertmanager_url = f"{grafana}/api/datasources/proxy/uid/bookkeeper-alertmanager/api/v2/alerts"
+        eventually("authenticated Alertmanager data source", lambda: isinstance(json_get(alertmanager_url, auth), list))
+        if http(alertmanager_url)[0] != 401:
+            raise AssertionError("Alertmanager data source proxy must require login.")
+        before_idle = events()
+        time.sleep(35)
+        if active_alerts() or events() != before_idle:
+            raise AssertionError("Healthy idle monitoring unexpectedly alerted.")
+        print("PASS: healthy idle/no-business-data window emits no alerts; Alertmanager proxy requires login.", flush=True)
 
         traffic_started = True
         markers = run_flow(api)
@@ -184,6 +237,7 @@ def run():
 
         # Stop ONLY the disposable project's DB. The API process must remain live.
         api_id = compose(project, env, "ps", "-q", "api").stdout.strip()
+        before_db_fault = events()
         compose(project, env, "stop", "postgres")
         eventually("dependency fault reported independently of liveness",
                    lambda: panel("API liveness") == 1 and panel("PostgreSQL readiness") == 0)
@@ -193,12 +247,41 @@ def run():
         eventually("real failed application traffic produces nonzero 5xx panel", lambda: (panel("API 5xx error ratio") or 0) > 0)
         print("PASS: isolated PostgreSQL outage gives ready=0, live=1 and real positive HTTP 5xx ratio.", flush=True)
 
+        eventually("DB readiness firing delivered by Alertmanager",
+                   lambda: notification("BookKeeperDatabaseNotReady", "firing", before_db_fault), seconds=100)
+        if "BookKeeperApiUnreachable" in active_alerts() or notification("BookKeeperApiUnreachable", "firing", before_db_fault):
+            raise AssertionError("Database outage incorrectly generated API unreachable alert.")
+        print("PASS: BookKeeperDatabaseNotReady firing delivered to local receiver, API unreachable not raised.", flush=True)
+        before_db_recovery = events()
         compose(project, env, "start", "postgres")
         eventually("readiness recovery", lambda: panel("API liveness") == 1 and panel("PostgreSQL readiness") == 1)
         get_expenses(200)
         if compose(project, env, "ps", "-q", "api").stdout.strip() != api_id:
             raise AssertionError("API container changed during DB outage/recovery.")
         print("PASS: PostgreSQL readiness and application request recover without API container replacement.", flush=True)
+        eventually("DB readiness resolved delivered by Alertmanager",
+                   lambda: notification("BookKeeperDatabaseNotReady", "resolved", before_db_recovery), seconds=100)
+        print("PASS: BookKeeperDatabaseNotReady resolved delivered to local receiver.", flush=True)
+
+        alert_cycle("BookKeeperApiUnreachable",
+                    lambda: compose(project, env, "stop", "api"),
+                    lambda: compose(project, env, "start", "api"),
+                    lambda: panel("API liveness") == 0,
+                    lambda: all(panel(name) == 1 for name in health_names))
+        get_expenses(200)
+        alert_cycle("BookKeeperMonitoringDataMissing",
+                    lambda: compose(project, env, "stop", "blackbox"),
+                    lambda: compose(project, env, "start", "blackbox"),
+                    lambda: number('sum(up{job="bookkeeper-health"})') == 0,
+                    lambda: all(panel(name) == 1 for name in health_names))
+        # Business alerts have unit-test proof, not live high-load/P95 fault injection.
+        # This run's alert events contain only predefined name/status counters.
+        known = {"BookKeeperApiUnreachable", "BookKeeperDatabaseNotReady", "BookKeeperHighErrorRatio",
+                 "BookKeeperHighLatency", "BookKeeperMonitoringDataMissing"}
+        if any(key.rsplit(":", 1)[0] not in known or key.rsplit(":", 1)[1] not in {"firing", "resolved"}
+               for key in events()):
+            raise AssertionError("Unexpected local receiver event key.")
+        print("PASS: local receiver retains only allowlisted alert names/status, no business payload.", flush=True)
     except Exception:
         # Service states aid diagnosis without exposing app or telemetry payloads.
         print(compose(project, env, "ps", "-a", check=False).stdout)

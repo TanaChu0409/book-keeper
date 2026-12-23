@@ -1,0 +1,64 @@
+{
+  "groups": [
+    {
+      "name": "bookkeeper",
+      "rules": [
+        {
+          "alert": "BookKeeperApiUnreachable",
+          "expr": "sum(probe_success{job=\"bookkeeper-health\",probe=\"live\"} == 0) == 0",
+          "for": "30s",
+          "labels": {
+            "severity": "critical"
+          },
+          "annotations": {
+            "summary": "API liveness probe failed"
+          }
+        },
+        {
+          "alert": "BookKeeperDatabaseNotReady",
+          "expr": "sum((probe_success{job=\"bookkeeper-health\",probe=\"ready\"} == 0) and on (probe) (probe_http_status_code{job=\"bookkeeper-health\",probe=\"ready\"} == 503)) == 0 and on () (sum(probe_success{job=\"bookkeeper-health\",probe=\"live\"} == 1) == 1)",
+          "for": "30s",
+          "labels": {
+            "severity": "critical"
+          },
+          "annotations": {
+            "summary": "API is alive but PostgreSQL readiness returned 503"
+          }
+        },
+        {
+          "alert": "BookKeeperHighErrorRatio",
+          "expr": "((sum(increase(http_server_request_duration_seconds_count{job=\"bookkeeper-api\",http_response_status_code=~\"5..\"}[5m])) or 0 * sum(increase(http_server_request_duration_seconds_count{job=\"bookkeeper-api\"}[5m]))) / sum(increase(http_server_request_duration_seconds_count{job=\"bookkeeper-api\"}[5m])) > 0.05) and on () (sum(increase(http_server_request_duration_seconds_count{job=\"bookkeeper-api\"}[5m])) >= 20)",
+          "for": "2m",
+          "labels": {
+            "severity": "warning"
+          },
+          "annotations": {
+            "summary": "HTTP 5xx ratio exceeds 5% with at least 20 requests in five minutes"
+          }
+        },
+        {
+          "alert": "BookKeeperHighLatency",
+          "expr": "(histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{job=\"bookkeeper-api\"}[5m]))) > 1) and on () (sum(increase(http_server_request_duration_seconds_count{job=\"bookkeeper-api\"}[5m])) >= 20)",
+          "for": "2m",
+          "labels": {
+            "severity": "warning"
+          },
+          "annotations": {
+            "summary": "API P95 exceeds one second with at least 20 requests in five minutes"
+          }
+        },
+        {
+          "alert": "BookKeeperMonitoringDataMissing",
+          "expr": "sum(up{job=~\"bookkeeper-api|collector-health|bookkeeper-health|alertmanager\"} == 0) == 0 or sum(absent_over_time(up{job=\"bookkeeper-api\"}[30s])) or sum(absent_over_time(up{job=\"collector-health\"}[30s])) or sum(absent_over_time(up{job=\"alertmanager\"}[30s])) or sum(absent_over_time(up{job=\"bookkeeper-health\",probe=\"live\"}[30s])) or sum(absent_over_time(probe_success{job=\"bookkeeper-health\",probe=\"live\"}[30s])) or sum(absent_over_time(up{job=\"bookkeeper-health\",probe=\"ready\"}[30s])) or sum(absent_over_time(probe_success{job=\"bookkeeper-health\",probe=\"ready\"}[30s]))",
+          "for": "30s",
+          "labels": {
+            "severity": "warning"
+          },
+          "annotations": {
+            "summary": "Monitoring scrape failed or required probe data is missing"
+          }
+        }
+      ]
+    }
+  ]
+}
