@@ -1,6 +1,15 @@
 global:
   scrape_interval: 2s
   scrape_timeout: 1s
+  evaluation_interval: 5s
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: ["alertmanager:9093"]
 
 scrape_configs:
   - job_name: bookkeeper-api
@@ -42,3 +51,7 @@ scrape_configs:
       - source_labels: [__name__]
         regex: 'probe_success|probe_http_status_code'
         action: keep
+
+  - job_name: alertmanager
+    static_configs:
+      - targets: ["alertmanager:9093"]
