@@ -1,0 +1,109 @@
+# Optional, isolated local demonstration; never use a production database.
+services:
+  postgres:
+    image: postgres:17.2
+    environment:
+      POSTGRES_DB: bookkeeper_smoke
+      POSTGRES_USER: bookkeeper_smoke
+      POSTGRES_PASSWORD: ci-smoke-only
+    volumes:
+      - monitoring_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "bookkeeper_smoke", "-d", "bookkeeper_smoke"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  api:
+    image: mcr.microsoft.com/dotnet/aspnet:8.0.25
+    user: "1654"
+    working_dir: /app
+    command: ["dotnet", "BookKeeper.Api.dll"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+      collector:
+        condition: service_started
+    environment:
+      DOTNET_ENVIRONMENT: Development
+      ASPNETCORE_ENVIRONMENT: Development
+      ASPNETCORE_URLS: http://+:8080
+      ConnectionStrings__Database: "Host=postgres;Database=bookkeeper_smoke;Username=bookkeeper_smoke;Password=ci-smoke-only;Timeout=2;Command Timeout=3"
+      Jwt__Key: "${BOOKKEEPER_MONITOR_JWT_KEY:?Set a fresh local synthetic JWT key}"
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://collector:4317
+      OTEL_EXPORTER_OTLP_PROTOCOL: grpc
+      OTEL_METRIC_EXPORT_INTERVAL: "1000"
+      OTEL_BSP_SCHEDULE_DELAY: "1000"
+      OTEL_BLRP_SCHEDULE_DELAY: "1000"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    volumes:
+      - ../BookKeeper/BookKeeper/BookKeeper.Api/bin/Release/net8.0:/app:ro
+    ports:
+      - target: 8080
+        host_ip: 127.0.0.1
+        protocol: tcp
+
+  collector:
+    image: otel/opentelemetry-collector-contrib:0.128.0
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    volumes:
+      - ./collector.yml:/etc/otelcol-contrib/config.yaml:ro
+    depends_on:
+      - aspire
+
+  aspire:
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:9.3
+    environment:
+      DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "false"
+      DOTNET_CLI_TELEMETRY_OPTOUT: "1"
+    ports:
+      - target: 18888
+        host_ip: 127.0.0.1
+        protocol: tcp
+
+  blackbox:
+    image: prom/blackbox-exporter:v0.27.0
+    command: ["--config.file=/etc/blackbox/config.yml"]
+    volumes:
+      - ./blackbox.yml:/etc/blackbox/config.yml:ro
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=2d
+      - --storage.tsdb.retention.size=512MB
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    depends_on:
+      - collector
+      - blackbox
+
+  grafana:
+    image: grafana/grafana:12.4.0
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: "${BOOKKEEPER_MONITOR_GRAFANA_PASSWORD:?Set a strong local Grafana password}"
+      GF_AUTH_ANONYMOUS_ENABLED: "false"
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+    ports:
+      - target: 3000
+        host_ip: 127.0.0.1
+        protocol: tcp
+    volumes:
+      - ./grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    depends_on:
+      - prometheus
+
+volumes:
+  monitoring_db:
+  prometheus_data:
+  grafana_data:

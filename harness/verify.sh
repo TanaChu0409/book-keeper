@@ -2,13 +2,14 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' 'Usage: harness/verify.sh {quick|coverage|smoke|observability|negative|health}' \
+    printf '%s\n' 'Usage: harness/verify.sh {quick|coverage|smoke|observability|negative|health|monitoring}' \
         '  quick  Restore, build, and run the solution tests in Release mode.' \
         '  coverage  Run unit and PostgreSQL tests and enforce 80% API line coverage.' \
         '  smoke  Test the built API against disposable PostgreSQL (Compose by default).' \
         '  observability  Verify real OTLP traces, metrics and logs with disposable PostgreSQL.' \
         '  negative  Prove the coverage, database and observability gates fail closed.' \
-        '  health  Verify liveness, PostgreSQL readiness and dependency timeout.'
+        '  health  Verify liveness, PostgreSQL readiness and dependency timeout.' \
+        '  monitoring  Verify the isolated self-hosted dashboards and real metric queries.'
 }
 
 die() {
@@ -18,7 +19,7 @@ die() {
 
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
-    quick|coverage|smoke|observability|negative|health) ;;
+    quick|coverage|smoke|observability|negative|health|monitoring) ;;
     *) usage >&2; exit 2 ;;
 esac
 [[ $# -eq 1 ]] || { usage >&2; exit 2; }
@@ -45,6 +46,13 @@ valid_port() {
 command -v python3 >/dev/null || die 'Python 3 is required for coverage and smoke checks.'
 [[ -f BookKeeper.Api/bin/Release/net8.0/BookKeeper.Api.dll ]] \
     || die 'Release API build is missing; run harness/verify.sh quick first.'
+
+if [[ "$1" == monitoring ]]; then
+    command -v docker >/dev/null || die 'Docker with Compose v2 is required for monitoring validation.'
+    docker compose version >/dev/null || die 'Docker Compose v2 is required for monitoring validation.'
+    PYTHONDONTWRITEBYTECODE=1 python3 "$repo_root/monitoring/verify.py"
+    exit 0
+fi
 
 # CI already provides PostgreSQL. Otherwise Compose owns a fresh database for this run.
 use_managed_db=true

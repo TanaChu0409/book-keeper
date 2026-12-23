@@ -85,3 +85,7 @@ CI 同樣執行此命令，不更動 PR merge result check 名稱、原本的 sm
 - 成功回傳 `Healthy`，失敗 `Unhealthy`，純文字，不回傳連線字串、主機、例外或帳務內容。使用匿名 probe，禁止快取；正式部署應僅讓必要的監控/負載平衡器存取，依部署 TLS/反向代理設定使用正確的 probe scheme。
 
 CI 保留原有六項檢查；此新增步驟同時納入 main push 與 PR merge result。
+
+## 免費自架 monitoring dashboard
+
+執行 `./harness/verify.sh quick` 後，另執行 `./harness/verify.sh monitoring` 驗證完整的獨立 Docker Compose 監控環境。詳細啟停、權限、資源和指標語意請見 [monitoring/README.md](../monitoring/README.md)。此檢查會建立本次合成 API、PostgreSQL、Collector、Prometheus、Grafana、Blackbox 與 Aspire，不使用既有 CI DB 或正式資料；結束後僅刪除本次 project 資源。

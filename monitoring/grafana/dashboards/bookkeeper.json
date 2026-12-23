@@ -1,0 +1,325 @@
+{
+  "uid": "bookkeeper-monitoring",
+  "title": "BookKeeper local monitoring",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "5s",
+  "time": {
+    "from": "now-15m",
+    "to": "now"
+  },
+  "tags": [
+    "bookkeeper",
+    "local"
+  ],
+  "panels": [
+    {
+      "id": 1,
+      "title": "API request rate",
+      "description": "Requests per second; excludes health probes and non-API routes.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bookkeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 0,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "noValue": "N/A",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(http_server_request_duration_seconds_count{job=\"bookkeeper-api\"}[5m])) > 0",
+          "instant": true,
+          "range": false,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "bookkeeper-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "API 5xx error ratio",
+      "description": "Fraction of API requests with HTTP 5xx. N/A when there is no traffic.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bookkeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 8,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "noValue": "N/A",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "((sum(rate(http_server_request_duration_seconds_count{job=\"bookkeeper-api\",http_response_status_code=~\"5..\"}[5m])) or (0 * sum(rate(http_server_request_duration_seconds_count{job=\"bookkeeper-api\"}[5m])))) / sum(rate(http_server_request_duration_seconds_count{job=\"bookkeeper-api\"}[5m]))) and (sum(rate(http_server_request_duration_seconds_count{job=\"bookkeeper-api\"}[5m])) > 0)",
+          "instant": true,
+          "range": false,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "bookkeeper-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "API P95 latency",
+      "description": "Estimated P95 from cumulative histogram, seconds.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bookkeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 8,
+        "x": 16,
+        "y": 0
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s",
+          "noValue": "N/A",
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "blue"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(http_server_request_duration_seconds_bucket{job=\"bookkeeper-api\"}[5m]))) and (sum(rate(http_server_request_duration_seconds_count{job=\"bookkeeper-api\"}[5m])) > 0)",
+          "instant": true,
+          "range": false,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "bookkeeper-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "API liveness",
+      "description": "1=HTTP 200, 0=unavailable; N/A if monitor data missing.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bookkeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 0,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "N/A",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "FAIL",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "OK",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "probe_success{job=\"bookkeeper-health\",probe=\"live\"}",
+          "instant": true,
+          "range": false,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "bookkeeper-prometheus"
+          }
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "PostgreSQL readiness",
+      "description": "1=API readiness HTTP 200, 0=unready. Connectivity via SELECT 1, not pool utilization.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "bookkeeper-prometheus"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 12,
+        "x": 12,
+        "y": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "noValue": "N/A",
+          "mappings": [
+            {
+              "type": "value",
+              "options": {
+                "0": {
+                  "text": "FAIL",
+                  "color": "red"
+                },
+                "1": {
+                  "text": "OK",
+                  "color": "green"
+                }
+              }
+            }
+          ],
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "red",
+                "value": null
+              },
+              {
+                "color": "green",
+                "value": 1
+              }
+            ]
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "values": false,
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": ""
+        },
+        "orientation": "auto",
+        "colorMode": "value",
+        "graphMode": "none",
+        "justifyMode": "auto"
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "probe_success{job=\"bookkeeper-health\",probe=\"ready\"}",
+          "instant": true,
+          "range": false,
+          "datasource": {
+            "type": "prometheus",
+            "uid": "bookkeeper-prometheus"
+          }
+        }
+      ]
+    }
+  ]
+}
