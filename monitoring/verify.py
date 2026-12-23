@@ -268,7 +268,11 @@ def run():
                     lambda: compose(project, env, "start", "api"),
                     lambda: panel("API liveness") == 0,
                     lambda: all(panel(name) == 1 for name in health_names))
-        get_expenses(200)
+        # Docker may assign a different host port when an API container is restarted.
+        api = port(project, env, "api", 8080)
+        route = f"{api}/api/expenditures?page=1&pageSize=10"
+        eventually("business readback on rebound private API port",
+                   lambda: http(route, headers=bearer)[0] == 200)
         alert_cycle("BookKeeperMonitoringDataMissing",
                     lambda: compose(project, env, "stop", "blackbox"),
                     lambda: compose(project, env, "start", "blackbox"),
