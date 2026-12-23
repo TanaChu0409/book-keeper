@@ -35,6 +35,8 @@ jobs:
     steps:
       # For pull_request, the default checkout is GitHub's synthetic merge commit.
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Verify PR merge checkout
         if: github.event_name == 'pull_request'
@@ -93,6 +95,10 @@ jobs:
       - name: Optional self-hosted monitoring stack
         timeout-minutes: 12
         run: ./harness/verify.sh monitoring
+
+      - name: Disaster recovery rehearsal (fresh storage and rollback)
+        timeout-minutes: 12
+        run: ./harness/verify.sh disaster-recovery
 
       - name: Publish
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'

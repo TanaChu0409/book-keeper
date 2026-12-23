@@ -108,3 +108,17 @@ docker compose -f monitoring/compose.yml -p bookkeeper-monitor-local exec -T pos
 4. 升級後檢查 watchdog、Grafana、原業務 readback 和故障告警。異常時停止新版本、保留原卷、不執行 `down --volumes` 或直接刪除資料。回到已核准、資料格式兼容的上一版本及其 build artifacts/配置後再執行驗證；資料庫 migration 不相容時需恢復至新環境的已驗證備份，禁止直接降版 schema。此範例不會自動觸發 production 回滾。
 
 `./harness/verify.sh monitoring` 另驗證 Docker 實際資源/存取設定、PG backup restore 到另一資料庫的合成資料指紋、停止整套監控後 host watchdog 的非零結果、恢復後 Grafana 認證和 Prometheus 歷史，並保留所有之前的告警驗證。未測真實硬體負載、主機斷電、正式 deployment、實際外部通知或完整離線監控卷還原。
+
+
+## 獨立 Disaster Recovery 演練
+
+```bash
+./harness/verify.sh quick
+./harness/verify.sh disaster-recovery
+```
+
+需要完整 Git 歷史（舊相容版本 commit 必須在本機，shallow checkout 請先取得歷史），及 Docker Compose v2。Harness 使用兩個完全隨機的合成 project，先建立一筆真的 API 支出與一個非 provisioned Grafana dashboard，等待 Prometheus 真實歷史樣本。停止 Grafana/Prometheus writers，PostgreSQL 用一致性 pg_dump，Prometheus/Grafana 使用固定 Python Alpine 映像 tar 冷備份（唯讀掛載，無網路）；暫存目錄保存三個檔案及 SHA-256 比對值，不上傳、不保留。故障前再提交一筆合成支出，然後刪除**本次測試自己的來源 project 與 named volumes**，驗證原儲存確實不存在。新 project 使用全新 volumes，還原備份，再驗證原支出內容、Grafana 密碼登入及非 provisioned 設定、原時間點 Prometheus historical query、目前 scrape 健康。復原耗時從故障開始到驗證完成記錄為 RTO，備份點到故障的時間及第二筆支出預期遺失記錄為本場景 RPO；不等同正式 SLA。
+
+版本回滾：使用 Git 真實前一相容 Compose 設定 `7415210375791d01b49c314baa8e67a0f2c7b230`，先確認 API source 與所有掛載監控設定一致，使用相同 Release artifacts 與相容映像；對已恢復的新 project 重建而不刪 volumes，重新通過 readback、Grafana 設定與歷史 query，再回到目前設定並驗證。僅演練 **Compose runtime 設定版本回退**，不是跨 DB schema 或 API 行為版本回退，若未來程式碼不相容，先更新已核準相容基線與演練方案，禁止直接略過檢查。
+
+正式操作須由有權限人員先建立加密、異地、具 retention 的備份，實際資料庫 restore 至新資源，重新配置秘密及受保護流量切換，驗證後才切換；不得因本測試成功而刪除真實來源。Alertmanager/Aspire 非此輪完整備份目標；Alertmanager 的靜默/通知歷史及長期 telemetry 保存策略需另規劃。沒有模擬主機故障、備份異地傳輸、外部通知、真正 production switching 或多租戶負載。所有本次合成環境於 finally 清理，備份檔於暫存目錄結束時刪除。
