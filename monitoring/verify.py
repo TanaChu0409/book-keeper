@@ -96,6 +96,26 @@ def run():
             raise AssertionError("promtool alert rule tests failed.")
         print("PASS: promtool rule tests: healthy/no data, low traffic, API down, DB 503, recovery, 5xx, P95 and scrape missing.", flush=True)
         compose(project, env, "up", "-d", timeout=360)
+        # Check actual runtime settings, not only YAML declarations.
+        for service in ("postgres", "api", "collector", "aspire", "blackbox", "prometheus",
+                        "alertmanager", "alert-receiver", "grafana"):
+            cid = compose(project, env, "ps", "-q", service).stdout.strip()
+            inspected = subprocess.run(
+                ["docker", "inspect", "--format", "{{json .HostConfig}}", cid],
+                check=True, capture_output=True, text=True, timeout=15)
+            settings = json.loads(inspected.stdout)
+            if not (settings["Memory"] > 0 and settings["NanoCpus"] > 0
+                    and settings["RestartPolicy"]["Name"] == "unless-stopped"
+                    and settings["LogConfig"]["Type"] == "json-file"
+                    and settings["LogConfig"]["Config"] == {"max-size": "10m", "max-file": "3"}
+                    and "no-new-privileges:true" in settings["SecurityOpt"]):
+                raise AssertionError(f"{service}: required runtime limits missing")
+            bindings = settings.get("PortBindings") or {}
+            for targets in bindings.values():
+                if service not in {"api", "grafana", "aspire"} or any(
+                        target["HostIp"] != "127.0.0.1" for target in targets):
+                    raise AssertionError(f"{service}: unexpected exposed host port")
+        print("PASS: all nine actual containers have resource/restart/log limits and private port bindings.", flush=True)
         api = port(project, env, "api", 8080)
         grafana = port(project, env, "grafana", 3000)
         port(project, env, "aspire", 18888)
@@ -286,6 +306,51 @@ def run():
                for key in events()):
             raise AssertionError("Unexpected local receiver event key.")
         print("PASS: local receiver retains only allowlisted alert names/status, no business payload.", flush=True)
+
+        # Back up only the synthetic database, restore into a separate fresh database.
+        # File stays inside the disposable postgres container and is removed with cleanup.
+        compose(project, env, "exec", "-T", "postgres", "pg_dump", "-U", "bookkeeper_smoke",
+                "-Fc", "-f", "/tmp/bookkeeper-harness.dump", "bookkeeper_smoke")
+        compose(project, env, "exec", "-T", "postgres", "createdb", "-U", "bookkeeper_smoke", "bookkeeper_restore")
+        compose(project, env, "exec", "-T", "postgres", "pg_restore", "-U", "bookkeeper_smoke",
+                "--exit-on-error", "--no-owner", "--no-privileges", "-d", "bookkeeper_restore",
+                "/tmp/bookkeeper-harness.dump")
+        def fingerprint(database):
+            return compose(project, env, "exec", "-T", "postgres", "psql", "-U", "bookkeeper_smoke",
+                           "-d", database, "-v", "ON_ERROR_STOP=1", "-Atc",
+                           "SELECT count(*) || ':' || md5(string_agg(to_jsonb(e)::text, ',' ORDER BY to_jsonb(e)::text)) FROM bookkeeper.expenditures e").stdout.strip()
+        original = fingerprint("bookkeeper_smoke")
+        if not original.startswith("1:") or fingerprint("bookkeeper_restore") != original:
+            raise AssertionError("Restored synthetic expenditure does not match source")
+        compose(project, env, "exec", "-T", "postgres", "rm", "-f", "/tmp/bookkeeper-harness.dump")
+        print("PASS: PostgreSQL custom backup restored into separate DB; synthetic expenditure fingerprint matches.", flush=True)
+
+        # Watchdog runs outside Compose, independently of Prometheus/Alertmanager.
+        def watchdog():
+            return subprocess.run([sys.executable, str(ROOT / "monitoring/watchdog.py"), "--project", project],
+                                  cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
+        eventually("host watchdog healthy baseline", lambda: watchdog().returncode == 0)
+        historical_time = time.time()
+        before = prom("query", {"query": "count(up == 1)", "time": historical_time})["result"]
+        if not before:
+            raise AssertionError("Missing pre-restart Prometheus history")
+        monitoring = ("grafana", "prometheus", "alertmanager", "alert-receiver", "blackbox", "collector", "aspire")
+        compose(project, env, "stop", *monitoring)
+        failed = watchdog()
+        if failed.returncode != 1 or not all(name in failed.stdout for name in monitoring):
+            raise AssertionError("Independent host watchdog did not detect entire monitoring outage")
+        print("PASS: entire monitoring stack stopped; host watchdog independently exits nonzero.", flush=True)
+        compose(project, env, "start", *reversed(monitoring))
+        eventually("host watchdog detects monitoring recovery", lambda: watchdog().returncode == 0)
+        grafana = port(project, env, "grafana", 3000)
+        proxy = f"{grafana}/api/datasources/proxy/uid/{DATASOURCE_UID}/api/v1"
+        dashboard_url = f"{grafana}/api/dashboards/uid/{DASHBOARD_UID}"
+        eventually("Grafana authenticated dashboard after restart", lambda: json_get(dashboard_url, auth).get("dashboard"))
+        historical = prom("query", {"query": "count(up == 1)", "time": historical_time})["result"]
+        if not historical or historical[0]["value"][1] != before[0]["value"][1]:
+            raise AssertionError("Prometheus history not preserved after stop/start")
+        eventually("readback after monitoring stack recovery", lambda: http(route, headers=bearer)[0] == 200)
+        print("PASS: monitoring recovery, authenticated Grafana, persisted Prometheus history and API readback.", flush=True)
     except Exception:
         # Service states aid diagnosis without exposing app or telemetry payloads.
         print(compose(project, env, "ps", "-a", check=False).stdout)
