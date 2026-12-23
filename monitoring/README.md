@@ -70,3 +70,41 @@ docker compose -f monitoring/compose.yml -p bookkeeper-monitor-local exec -T ale
 以上是保守起始門檻，非正式服務 SLO。正式環境建議 probe dwell 起始 1 分鐘，依實際 traffic、SLO 與歷史 baseline 調整窗口/門檻；5xx/P95 仍受五分鐘滑動窗口影響，不會立即消失。監控程序自身完全停止時不能自行告警；正式環境需獨立 watchdog 才能辨識整套監控失效。規則以單一 API instance 為前提；不得直接拿去部署多副本。Alertmanager 預設分組等待 2 秒、組間隔 5 秒、重送 4 小時。receiver 只供本機/Harness，重啟會清除計數，不是持久 incident store。若需通知，可在取得部署許可後，將 `monitoring/alertmanager.yml` 的 webhook URL 指向自己的受認證免費內網接收端，保留 resolved 並限制網路、TLS 和 payload；不要把 credentials 放進 Git。現在沒有外部通知或額外 API key，硬體與電力使用既有資源。
 
 `./harness/verify.sh monitoring` 同時執行實際 promtool rule tests（健康、無流量、低流量、故障、復原、高 5xx、P95、監控遺失），以及隔離 Compose 的 DB/ API / Blackbox 中斷及復原測試，驗證 Prometheus 告警與 Alertmanager 實際本機 webhook firing/resolved。5xx/P95 門檻由 promtool 合成時間序列驗證；不是對正式環境壓測。停止/清除範圍只限本次測試 project。
+
+
+## Production readiness rehearsal（只在隔離合成環境）
+
+### 容量、保留與安全
+
+各容器設定 CPU 上限、記憶體硬上限（整體上限約 4.2 GiB，不等同預留）、Docker json-file 日誌每容器 10 MB × 3、unless-stopped restart policy、禁止取得新的程序權限。建議主機至少 6 GB 可用 RAM、10 GB 可用磁碟起步，視真實資料量實測。Prometheus 保留 2 天及 512 MB TSDB 尺寸目標（WAL、head block 及清理延遲仍會使用額外空間）；Alertmanager 的通知/靜默資料保留 48h。Aspire 設定 log/trace 各 5,000 筆與 metric 1,000 點的 count limits；不是時間型持久 log archive，不做永久保存。Grafana 的設定資料及 PostgreSQL 帳務資料不受 telemetry retention 刪除。磁碟容量仍需日常檢查，沒有聲稱 compose 能限制資料庫所有磁碟寫入。
+
+Grafana/ API / Aspire 的 host ports 仍只綁 127.0.0.1，其他服務不公開；不用匿名登入、Docker socket 或外部通知服務。Aspire 自身 usage telemetry opt-out；本機 token/ Grafana password / JWT key 請由操作人員透過受保護的環境變數提供，避免出現在 shell 歷史、log 或 Git。正式部署前必須另核准私網 ACL、TLS、帳號權限、secret storage、映像更新、備份加密與個資政策，不能直接把這份合成 Compose 當成 production 設定。
+
+### 獨立 watchdog
+
+在 Docker **主機**（不是監控 Compose 容器）以同一組 local credentials 執行：
+
+```bash
+python3 monitoring/watchdog.py --project bookkeeper-monitor-local
+```
+
+exit 0 代表所有監控容器 running、Grafana authenticated proxy 可實際查 Prometheus 的 5 個 scrape targets 與 Alertmanager；exit 1 代表監控故障或無法驗證，輸出不含 credentials。以主機 cron/systemd timer 每分鐘執行並在本機 journal 檢查非零退出碼即可，並可在啟動等待後再開始排程。需要 Docker CLI 權限的受信任作業帳號，不新增容器內 docker.sock；不會部署排程、寫外部服務或傳通知。這是另一個 **process failure domain**，Prometheus、Alertmanager 或整個監控 Compose 停止仍能回報本機故障；主機/電源/網路全面中斷時，主機自己不可能通知。真正跨主機監控須另外選擇獨立既有主機，經核准後設定私網認證。watchdog 只檢查服務及 endpoints，不等同整條通知路徑的持續投遞保證。
+
+### 版本、備份與回滾操作手冊
+
+1. 只在獨立合成 project 驗證候選版本：固定 Git SHA 、保留上一個兼容版本、執行 quick 及 monitoring Harness。確保 host 容量、私有 ports、保留期限及 credentials；先備份再升級。正式部署需另行批准。
+2. 保留原始備份檔，不把帳務或 telemetry 備份送上 Git。PostgreSQL 一致性邏輯備份（示例只針對合成環境）：
+
+```bash
+umask 077
+docker compose -f monitoring/compose.yml -p bookkeeper-monitor-local exec -T postgres pg_dump -U bookkeeper_smoke -Fc bookkeeper_smoke > bookkeeper-local.dump
+sha256sum bookkeeper-local.dump
+# 還原至新的 database；不要覆蓋原始資料
+docker compose -f monitoring/compose.yml -p bookkeeper-monitor-local exec -T postgres createdb -U bookkeeper_smoke bookkeeper_restore
+docker compose -f monitoring/compose.yml -p bookkeeper-monitor-local exec -T postgres pg_restore -U bookkeeper_smoke --exit-on-error --no-owner --no-privileges -d bookkeeper_restore < bookkeeper-local.dump
+```
+
+3. Prometheus/Grafana/Alertmanager 資料卷：一致性備份需先停止其所有 writers，再以 Docker volume 備份工具將唯讀掛載中的內容完整封存，使用固定版本備份工具、保存 checksum 與映像/設定版本清單。以 `docker volume ls --filter label=com.docker.compose.project=bookkeeper-monitor-local` 核對實際名稱；還原至新命名資料卷、新 project，保留舊資料卷以便比對，確認歷史 query、Grafana 登入及告警。Aspire 非長期保存、receiver 計數是 volatile，不視為可還原資料。這次 Harness 驗證 PostgreSQL 實際 dump/restore、Prometheus 歷史跨 stop/start 保留，尚未驗證整個監控資料卷的離線封存/還原、正式備份加密或災難復原 RPO/RTO。
+4. 升級後檢查 watchdog、Grafana、原業務 readback 和故障告警。異常時停止新版本、保留原卷、不執行 `down --volumes` 或直接刪除資料。回到已核准、資料格式兼容的上一版本及其 build artifacts/配置後再執行驗證；資料庫 migration 不相容時需恢復至新環境的已驗證備份，禁止直接降版 schema。此範例不會自動觸發 production 回滾。
+
+`./harness/verify.sh monitoring` 另驗證 Docker 實際資源/存取設定、PG backup restore 到另一資料庫的合成資料指紋、停止整套監控後 host watchdog 的非零結果、恢復後 Grafana 認證和 Prometheus 歷史，並保留所有之前的告警驗證。未測真實硬體負載、主機斷電、正式 deployment、實際外部通知或完整離線監控卷還原。

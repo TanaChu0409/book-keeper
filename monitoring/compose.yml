@@ -1,6 +1,18 @@
 # Optional, isolated local demonstration; never use a production database.
+x-runtime: &runtime
+  restart: unless-stopped
+  security_opt: ["no-new-privileges:true"]
+  logging:
+    driver: json-file
+    options:
+      max-size: "10m"
+      max-file: "3"
+
 services:
   postgres:
+    <<: *runtime
+    mem_limit: 768m
+    cpus: 1.0
     image: postgres:17.2
     environment:
       POSTGRES_DB: bookkeeper_smoke
@@ -15,6 +27,9 @@ services:
       retries: 30
 
   api:
+    <<: *runtime
+    mem_limit: 512m
+    cpus: 1.0
     image: mcr.microsoft.com/dotnet/aspnet:8.0.25
     user: "1654"
     working_dir: /app
@@ -44,6 +59,9 @@ services:
         protocol: tcp
 
   collector:
+    <<: *runtime
+    mem_limit: 384m
+    cpus: 0.75
     image: otel/opentelemetry-collector-contrib:0.128.0
     command: ["--config=/etc/otelcol-contrib/config.yaml"]
     volumes:
@@ -52,9 +70,16 @@ services:
       - aspire
 
   aspire:
+    <<: *runtime
+    mem_limit: 768m
+    cpus: 0.75
     image: mcr.microsoft.com/dotnet/aspire-dashboard:9.3
     environment:
       DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "false"
+      ASPIRE_DASHBOARD_TELEMETRY_OPTOUT: "true"
+      Dashboard__TelemetryLimits__MaxLogCount: "5000"
+      Dashboard__TelemetryLimits__MaxTraceCount: "5000"
+      Dashboard__TelemetryLimits__MaxMetricsCount: "1000"
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
     ports:
       - target: 18888
@@ -62,12 +87,18 @@ services:
         protocol: tcp
 
   blackbox:
+    <<: *runtime
+    mem_limit: 128m
+    cpus: 0.25
     image: prom/blackbox-exporter:v0.27.0
     command: ["--config.file=/etc/blackbox/config.yml"]
     volumes:
       - ./blackbox.yml:/etc/blackbox/config.yml:ro
 
   prometheus:
+    <<: *runtime
+    mem_limit: 768m
+    cpus: 1.0
     image: prom/prometheus:v3.5.0
     command:
       - --config.file=/etc/prometheus/prometheus.yml
@@ -85,8 +116,11 @@ services:
       - alertmanager
 
   alertmanager:
+    <<: *runtime
+    mem_limit: 256m
+    cpus: 0.5
     image: prom/alertmanager:v0.28.1
-    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager", "--cluster.listen-address="]
+    command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager", "--cluster.listen-address=", "--data.retention=48h"]
     volumes:
       - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
       - alertmanager_data:/alertmanager
@@ -94,6 +128,9 @@ services:
       - alert-receiver
 
   alert-receiver:
+    <<: *runtime
+    mem_limit: 128m
+    cpus: 0.25
     image: python:3.12.10-alpine
     user: "65534"
     command: ["python", "-B", "/app/alert_receiver.py"]
@@ -102,6 +139,9 @@ services:
     read_only: true
 
   grafana:
+    <<: *runtime
+    mem_limit: 512m
+    cpus: 0.75
     image: grafana/grafana:12.4.0
     environment:
       GF_SECURITY_ADMIN_USER: admin
