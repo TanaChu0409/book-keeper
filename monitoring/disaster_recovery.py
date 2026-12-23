@@ -89,6 +89,8 @@ def run():
             compose(source, env, "up", "-d", timeout=360)
             source_api = port(source, env, "api", 8080)
             source_grafana = port(source, env, "grafana", 3000)
+            # Kestrel may reset early connections while the fresh API initializes.
+            eventually("source API ready for synthetic writes", lambda: http(source_api + "/health/ready")[0] == 200)
             first = run_flow(source_api)
             bearer = {"Authorization": "Bearer " + first[4]}
             path = "/api/expenditures?page=1&pageSize=10"
