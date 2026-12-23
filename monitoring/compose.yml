@@ -38,9 +38,6 @@ services:
       postgres:
         condition: service_healthy
       collector:
-    <<: *runtime
-    mem_limit: 384m
-    cpus: 0.75
         condition: service_started
     environment:
       DOTNET_ENVIRONMENT: Development
@@ -62,6 +59,9 @@ services:
         protocol: tcp
 
   collector:
+    <<: *runtime
+    mem_limit: 384m
+    cpus: 0.75
     image: otel/opentelemetry-collector-contrib:0.128.0
     command: ["--config=/etc/otelcol-contrib/config.yaml"]
     volumes:
