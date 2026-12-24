@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' 'Usage: harness/verify.sh {quick|coverage|smoke|observability|negative|health|monitoring|disaster-recovery}' \
+    printf '%s\n' 'Usage: harness/verify.sh {quick|coverage|smoke|observability|negative|health|monitoring|disaster-recovery|performance}' \
         '  quick  Restore, build, and run the solution tests in Release mode.' \
         '  coverage  Run unit and PostgreSQL tests and enforce 80% API line coverage.' \
         '  smoke  Test the built API against disposable PostgreSQL (Compose by default).' \
@@ -10,7 +10,8 @@ usage() {
         '  negative  Prove the coverage, database and observability gates fail closed.' \
         '  health  Verify liveness, PostgreSQL readiness and dependency timeout.' \
         '  monitoring  Verify the isolated self-hosted dashboards and real metric queries.' \
-        '  disaster-recovery  Restore synthetic backups into fresh storage and rehearse version rollback.'
+        '  disaster-recovery  Restore synthetic backups into fresh storage and rehearse version rollback.' \
+        '  performance  Measure bounded concurrent synthetic load and monitored faults.'
 }
 
 die() {
@@ -20,7 +21,7 @@ die() {
 
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
-    quick|coverage|smoke|observability|negative|health|monitoring|disaster-recovery) ;;
+    quick|coverage|smoke|observability|negative|health|monitoring|disaster-recovery|performance) ;;
     *) usage >&2; exit 2 ;;
 esac
 [[ $# -eq 1 ]] || { usage >&2; exit 2; }
@@ -48,11 +49,13 @@ command -v python3 >/dev/null || die 'Python 3 is required for coverage and smok
 [[ -f BookKeeper.Api/bin/Release/net8.0/BookKeeper.Api.dll ]] \
     || die 'Release API build is missing; run harness/verify.sh quick first.'
 
-if [[ "$1" == monitoring || "$1" == disaster-recovery ]]; then
+if [[ "$1" == monitoring || "$1" == disaster-recovery || "$1" == performance ]]; then
     command -v docker >/dev/null || die 'Docker with Compose v2 is required for monitoring validation.'
     docker compose version >/dev/null || die 'Docker Compose v2 is required for monitoring validation.'
     if [[ "$1" == disaster-recovery ]]; then
         PYTHONDONTWRITEBYTECODE=1 python3 "$repo_root/monitoring/disaster_recovery.py"
+    elif [[ "$1" == performance ]]; then
+        PYTHONDONTWRITEBYTECODE=1 python3 "$repo_root/monitoring/performance.py"
     else
         PYTHONDONTWRITEBYTECODE=1 python3 "$repo_root/monitoring/verify.py"
     fi
