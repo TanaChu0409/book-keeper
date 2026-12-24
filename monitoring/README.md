@@ -119,7 +119,7 @@ docker compose -f monitoring/compose.yml -p bookkeeper-monitor-local exec -T pos
 
 需要完整 Git 歷史（舊相容版本 commit 必須在本機，shallow checkout 請先取得歷史），及 Docker Compose v2。Harness 使用兩個完全隨機的合成 project，先建立一筆真的 API 支出與一個非 provisioned Grafana dashboard，等待 Prometheus 真實歷史樣本。停止 Grafana/Prometheus writers，PostgreSQL 用一致性 pg_dump，Prometheus/Grafana 使用固定 Python Alpine 映像 tar 冷備份（唯讀掛載，無網路）；暫存目錄保存三個檔案及 SHA-256 比對值，不上傳、不保留。故障前再提交一筆合成支出，然後刪除**本次測試自己的來源 project 與 named volumes**，驗證原儲存確實不存在。新 project 使用全新 volumes，還原備份，再驗證原支出內容、Grafana 密碼登入及非 provisioned 設定、原時間點 Prometheus historical query、目前 scrape 健康。復原耗時從故障開始到驗證完成記錄為 RTO，備份點到故障的時間及第二筆支出預期遺失記錄為本場景 RPO；不等同正式 SLA。
 
-版本回滾：使用 Git 真實前一相容 Compose 設定 `7415210375791d01b49c314baa8e67a0f2c7b230`，先確認 API source 與所有掛載監控設定一致，使用相同 Release artifacts 與相容映像；對已恢復的新 project 重建而不刪 volumes，重新通過 readback、Grafana 設定與歷史 query，再回到目前設定並驗證。僅演練 **Compose runtime 設定版本回退**，不是跨 DB schema 或 API 行為版本回退，若未來程式碼不相容，先更新已核準相容基線與演練方案，禁止直接略過檢查。
+版本回滾：使用 Git 真實前一相容 Compose 設定 `7415210375791d01b49c314baa8e67a0f2c7b230`，先確認 DB schema/配置與掛載監控設定一致，從該 Git revision 實際重新 build 舊 API Release artifact 並使用相容映像；對已恢復的新 project 重建而不刪 volumes，重新通過 readback、Grafana 設定與歷史 query，再回到目前設定並驗證。演練 **既有相容 API 與 Compose runtime 版本回退**，不演練跨 DB schema migration，不應直接用於正式環境，若未來程式碼不相容，先更新已核準相容基線與演練方案，禁止直接略過檢查。
 
 正式操作須由有權限人員先建立加密、異地、具 retention 的備份，實際資料庫 restore 至新資源，重新配置秘密及受保護流量切換，驗證後才切換；不得因本測試成功而刪除真實來源。Alertmanager/Aspire 非此輪完整備份目標；Alertmanager 的靜默/通知歷史及長期 telemetry 保存策略需另規劃。沒有模擬主機故障、備份異地傳輸、外部通知、真正 production switching 或多租戶負載。所有本次合成環境於 finally 清理，備份檔於暫存目錄結束時刪除。
 
@@ -152,6 +152,6 @@ docker compose -f monitoring/compose.yml -p bookkeeper-monitor-local exec -T pos
 
 ### 舊 development 環境的安全設定變更
 
-既有 development 設定曾含固定 JWT key；已移除，任何曾用於真實環境的舊值都應視為已暴露，由擁有者安排輪替及 token 失效（本 PR 不操作正式設定）。本機 API 可用受保護環境變數 `Jwt__Key` 或 .NET user-secrets 組態，至少 32 bytes；請勿打印/提交 key。測試自動產生 ephemeral key。Visual Studio 的 dev override 保留只讀 user-secrets 掛載；舊 dev Compose 映射 API/DB/Aspire 僅 127.0.0.1、Aspire 預設 browser-token 驗證。舊 dev DB 的既有預設密碼只允許 local development，不可用正式資料；既有資料卷的資料庫密碼變更需先備份，經核准使用 postgres 管理機制輪替再同步 ConnectionStrings，單改環境變數不會更新已初始化資料庫，也不要刪除資料卷。正式部署需私網、TLS、secret storage、不同帳戶權限及密碼管理政策。Docker 主機權限本身仍可讀容器環境；非 secrets vault。
+既有 development 設定曾含固定 JWT key；已移除，任何曾用於真實環境的舊值都應視為已暴露，由擁有者安排輪替及 token 失效（本 PR 不操作正式設定）。本機 API 可用受保護環境變數 `Jwt__Key` 或 .NET user-secrets 組態，至少 32 bytes；請勿打印/提交 key。測試自動產生 ephemeral key。CLI 開發者可先在受保護的 shell 設定 `export Jwt__Key="$(openssl rand -hex 32)"`（或從既有 secret store 讀取穩定且未外洩的 key；重新產生會使舊 token 失效），再執行既有 Docker Compose 啟動指令。Compose pass-through 不會將未設定的變數寫成空 key；Visual Studio 的 dev override 保留只讀 user-secrets 掛載；舊 dev Compose 映射 API/DB/Aspire 僅 127.0.0.1、Aspire 預設 browser-token 驗證。舊 dev DB 的既有預設密碼只允許 local development，不可用正式資料；既有資料卷的資料庫密碼變更需先備份，經核准使用 postgres 管理機制輪替再同步 ConnectionStrings，單改環境變數不會更新已初始化資料庫，也不要刪除資料卷。正式部署需私網、TLS、secret storage、不同帳戶權限及密碼管理政策。Docker 主機權限本身仍可讀容器環境；非 secrets vault。
 
 此 PR 的災難復原回滾進一步編譯真實上一相容 Git 版本 API artifact，確保 DB migration/DB configuration 與 mounted monitoring 設定相同，使用合成資料及隨機 JWT key 測試；不讓 production 回滾重新引入已修正漏洞。

@@ -13,6 +13,7 @@ services:
     depends_on:
       - bookkeeper.database
     environment:
+      - Jwt__Key
       - OTEL_EXPORTER_OTLP_ENDPOINT=http://bookkeeper.aspire-dashboard:18889
       - OTEL_EXPORTER_OTLP_PROTOCOL=grpc
 
