@@ -223,7 +223,7 @@ def main():
     try:
         with tempfile.NamedTemporaryFile() as api_log:
             process = subprocess.Popen(
-                ["dotnet", "bin/Release/net8.0/BookKeeper.Api.dll",
+                ["dotnet", "bin/Release/net10.0/BookKeeper.Api.dll",
                  "--urls=http://127.0.0.1:0", "--Logging:LogLevel:Microsoft.Hosting.Lifetime=Information"],
                 cwd="BookKeeper.Api", env=env, stdout=api_log, stderr=subprocess.STDOUT,
             )
