@@ -6,7 +6,7 @@ import json
 import os
 import subprocess
 from urllib.error import HTTPError
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 from urllib.request import Request, urlopen
 from uuid import uuid4
 
@@ -26,7 +26,7 @@ def run():
         compose(project, env, "up", "-d", timeout=360)
         api = port(project, env, "api", 8080)
         grafana = port(project, env, "grafana", 3000)
-        port(project, env, "aspire", 18888)
+        aspire = port(project, env, "aspire", 18888)
         eventually("security API ready", lambda: http(api + "/health/ready")[0] == 200)
 
         def ask(method, path, status, token=None, payload=None, forbidden=()):
@@ -182,11 +182,18 @@ def run():
                 if service not in {"api","grafana","aspire"} or any(t["HostIp"]!="127.0.0.1" for t in targets):
                     raise AssertionError("Unexpected public or internal service binding")
         eventually("Grafana auth gate",lambda:http(grafana+"/api/dashboards/uid/bookkeeper-monitoring")[0]==401)
+        def aspire_auth_required():
+            try:
+                with urlopen(aspire + "/", timeout=5) as response:
+                    return urlparse(response.geturl()).path.rstrip("/") == "/login"
+            except HTTPError as error:
+                return error.code in (401,403)
+        eventually("Aspire frontend requires browser-token login", aspire_auth_required)
         # Logs are read locally for sentinels, never dumped. Existing OTLP harness separately checks all signals.
         logs=compose(project,env,"logs","--no-color","api").stdout
         if any(value in logs for value in private):
             raise AssertionError("Unexpected private synthetic sentinel in API logs; contents withheld")
-        print("PASS: actual container privilege and loopback bindings, Grafana anonymous rejection, no private synthetic tokens/passwords/payment/label names in API logs.",flush=True)
+        print("PASS: actual container privilege and loopback bindings, Grafana/Aspire anonymous rejection, no private synthetic tokens/passwords/payment/label names in API logs.",flush=True)
     finally:
         compose(project,env,"down","--volumes","--timeout","10")
 

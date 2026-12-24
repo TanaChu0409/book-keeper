@@ -16,7 +16,7 @@ from uuid import uuid4
 from verify import ROOT, compose, eventually, http, json_get, port, run_flow, DATASOURCE_UID, DASHBOARD_UID
 
 PREVIOUS = "7415210375791d01b49c314baa8e67a0f2c7b230"
-ARCHIVER = "python:3.12.10-alpine"
+ARCHIVER = "python:3.12.16-alpine3.25"
 VOLUMES = ("prometheus_data", "grafana_data")
 
 
