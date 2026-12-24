@@ -122,3 +122,17 @@ docker compose -f monitoring/compose.yml -p bookkeeper-monitor-local exec -T pos
 版本回滾：使用 Git 真實前一相容 Compose 設定 `7415210375791d01b49c314baa8e67a0f2c7b230`，先確認 API source 與所有掛載監控設定一致，使用相同 Release artifacts 與相容映像；對已恢復的新 project 重建而不刪 volumes，重新通過 readback、Grafana 設定與歷史 query，再回到目前設定並驗證。僅演練 **Compose runtime 設定版本回退**，不是跨 DB schema 或 API 行為版本回退，若未來程式碼不相容，先更新已核準相容基線與演練方案，禁止直接略過檢查。
 
 正式操作須由有權限人員先建立加密、異地、具 retention 的備份，實際資料庫 restore 至新資源，重新配置秘密及受保護流量切換，驗證後才切換；不得因本測試成功而刪除真實來源。Alertmanager/Aspire 非此輪完整備份目標；Alertmanager 的靜默/通知歷史及長期 telemetry 保存策略需另規劃。沒有模擬主機故障、備份異地傳輸、外部通知、真正 production switching 或多租戶負載。所有本次合成環境於 finally 清理，備份檔於暫存目錄結束時刪除。
+
+
+## Performance Harness（免費、合成資料）
+
+```bash
+./harness/verify.sh quick
+./harness/verify.sh performance
+```
+
+隔離隨機 Compose 專案；4 個 synthetic users × 30 cycles，每 cycle 依序 POST expenditure、GET expense list、GET daily statistics，間隔 200ms；併發 4，總計 360 次，每 endpoint 120 次。註冊、label、warm-up 排除；Quartz 非同步 materialized statistics 使用由 warm-up 真實支出建立的歷史合成報表，測非空真實 API read query 與使用者隔離，不測 Quartz 排程計算速度。健康工作負載要求 HTTP 200、資料正確性、總筆數、真實 metric 增量及監控可用；故障場景另計。
+
+報告 `artifacts/performance/<project>.json` 與 Actions artifact 僅 aggregate 數字。E2E 延遲由 client monotonic clock 計算，nearest-rank P95/P99（120 samples；P99 對個別慢請求敏感）；吞吐 attempts / wall-clock（含 pacing），不是最大容量。PostgreSQL docker stats CPU%/memory usage 及 DB counters/connection samples（含背景與取樣成本），非瞬時峰值。Prometheus histogram P95 與 client P95 不能直接等同。正常流量驗證 5xx=0、無 error/availability 通知；另停止 disposable PG 並持續 4 users concurrent GET 約 40s，驗證 HTTP500、5xx metric、ready firing/resolved、live 不誤警、資料恢復。未持續兩分鐘以觸發 high 5xx/P95 告警；這兩規則仍由既有 promtool 測試，非本輪高負載實測。
+
+至少連跑三次、同版本、相同 CPU/RAM/映像/workload、空閒 runner，比較 P95/P99、吞吐、錯誤率與資源中位數及波動，再討論 SLO/回歸 gate。未設任意效能門檻；CI gate 是正確性與訊號。此小型場景不代表正式 SLA、長期大資料或壓力極限。無付費服務、外部通知、正式資料/部署，所有測試後清理自身 project 與 volumes。
