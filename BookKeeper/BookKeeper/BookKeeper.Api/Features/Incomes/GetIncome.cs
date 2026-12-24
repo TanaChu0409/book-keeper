@@ -81,6 +81,7 @@ public class GetIncomeEndpoint : IEndpoint
 
             return result.Match(Results.Ok, ApiResults.Problem);
         })
+        .RequireAuthorization()
         .WithTags(Tags.Incomes);
     }
 }

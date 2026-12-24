@@ -330,7 +330,9 @@ def run():
             return subprocess.run([sys.executable, str(ROOT / "monitoring/watchdog.py"), "--project", project],
                                   cwd=ROOT, env=env, capture_output=True, text=True, timeout=60)
         eventually("host watchdog healthy baseline", lambda: watchdog().returncode == 0)
-        historical_time = time.time()
+        # Use an already settled scrape window; a scrape timestamped just before
+        # now can finish ingestion after the first query, causing an artificial mismatch.
+        historical_time = time.time() - 15
         before = prom("query", {"query": "count(up == 1)", "time": historical_time})["result"]
         if not before:
             raise AssertionError("Missing pre-restart Prometheus history")

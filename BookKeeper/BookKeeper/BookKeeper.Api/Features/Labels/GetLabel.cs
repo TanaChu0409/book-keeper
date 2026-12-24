@@ -72,6 +72,7 @@ public class GetLabelEndpoint : IEndpoint
 
             return result.Match(Results.Ok, ApiResults.Problem);
         })
+        .RequireAuthorization()
         .WithTags(Tags.Labels);
     }
 }
