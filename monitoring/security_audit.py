@@ -29,7 +29,7 @@ def scan_image(ref, cache):
     # is mounted in Trivy; export only the selected image, never application/user volumes.
     build = call(["docker", "build", "-t", ref, str(ROOT / "monitoring/images" / directory)])
     if build.returncode:
-        raise ValueError("Patched image build failed")
+        raise ValueError(f"Patched image build failed (exit {build.returncode})")
     image_id = call(["docker", "image", "inspect", "--format", "{{.Id}}", ref])
     if image_id.returncode or not image_id.stdout.strip().startswith("sha256:"):
         raise ValueError("Patched image inspection failed")
@@ -37,12 +37,17 @@ def scan_image(ref, cache):
         image_tar = Path(folder) / "image.tar"
         save = call(["docker", "save", "-o", str(image_tar), ref])
         if save.returncode:
-            raise ValueError("Patched image export failed")
+            raise ValueError(f"Patched image export failed (exit {save.returncode})")
         scanned = call(common + ["--mount", f"type=bind,src={image_tar},dst=/scan/image.tar,readonly", TRIVY] + options + ["--input", "/scan/image.tar"])
-    if not scanned.returncode:
-        report = json.loads(scanned.stdout)
-        if report.get("Metadata", {}).get("ImageID") != image_id.stdout.strip():
-            raise ValueError("Patched image scan did not match built image ID")
+    if scanned.returncode:
+        # Docker/Trivy infrastructure diagnostics only; do not print scanner findings JSON.
+        print(f"Patched image archive scan failed (exit {scanned.returncode}): {scanned.stderr[-500:]}", flush=True)
+        raise ValueError("Patched image archive scan failed")
+    report = json.loads(scanned.stdout)
+    scanned_id = report.get("Metadata", {}).get("ImageID")
+    if scanned_id != image_id.stdout.strip():
+        print(f"Patched image scan identity: built={image_id.stdout.strip()}, scanned={scanned_id}", flush=True)
+        raise ValueError("Patched image scan did not match built image ID")
     return scanned
 
 
@@ -140,8 +145,8 @@ def run():
                     summary["images"][ref]["targeted_os_fixable_entries"] = len(targeted)
                     if targeted:
                         patch_regression = True
-            except (ValueError,OSError,subprocess.TimeoutExpired):
-                summary["images"][ref]={"status":"unavailable"}
+            except (ValueError,OSError,subprocess.TimeoutExpired) as error:
+                summary["images"][ref]={"status":"unavailable", "reason":str(error) if type(error) is ValueError else type(error).__name__}
                 unavailable=True
             print("SECURITY IMAGE "+ref+" "+json.dumps(summary["images"][ref]),flush=True)
     finally:
