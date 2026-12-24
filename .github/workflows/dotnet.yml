@@ -10,7 +10,7 @@ on:
       - "**"
 
 env:
-  DOTNET_VERSION: "8.0.428"
+  DOTNET_VERSION: "10.0.405"
 
 jobs:
   build:

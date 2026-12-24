@@ -30,7 +30,7 @@ services:
     <<: *runtime
     mem_limit: 512m
     cpus: 1.0
-    image: mcr.microsoft.com/dotnet/aspnet:8.0.34
+    image: mcr.microsoft.com/dotnet/aspnet:10.0.16
     user: "1654"
     working_dir: /app
     command: ["dotnet", "BookKeeper.Api.dll"]
@@ -52,7 +52,7 @@ services:
       OTEL_BLRP_SCHEDULE_DELAY: "1000"
       DOTNET_CLI_TELEMETRY_OPTOUT: "1"
     volumes:
-      - ../BookKeeper/BookKeeper/BookKeeper.Api/bin/Release/net8.0:/app:ro
+      - ../BookKeeper/BookKeeper/BookKeeper.Api/bin/Release/net10.0:/app:ro
     ports:
       - target: 8080
         host_ip: 127.0.0.1

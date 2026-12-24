@@ -30,7 +30,7 @@ esac
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
 cd -- "$repo_root/BookKeeper/BookKeeper"
-command -v dotnet >/dev/null || die '.NET 8 SDK (dotnet) is required.'
+command -v dotnet >/dev/null || die '.NET 10 SDK (dotnet) is required.'
 
 if [[ "$1" == quick ]]; then
     printf '%s\n' '==> Restore'
@@ -48,7 +48,7 @@ valid_port() {
 }
 
 command -v python3 >/dev/null || die 'Python 3 is required for coverage and smoke checks.'
-[[ -f BookKeeper.Api/bin/Release/net8.0/BookKeeper.Api.dll ]] \
+[[ -f BookKeeper.Api/bin/Release/net10.0/BookKeeper.Api.dll ]] \
     || die 'Release API build is missing; run harness/verify.sh quick first.'
 
 if [[ "$1" == security-audit ]]; then
@@ -185,7 +185,7 @@ printf '==> Expenditure API smoke test (PostgreSQL 127.0.0.1:%s)\n' "$db_port"
     # Never pass through an inherited or production database connection string.
     export ConnectionStrings__Database="Host=127.0.0.1;Port=$db_port;Database=bookkeeper_smoke;Username=bookkeeper_smoke;Password=ci-smoke-only"
     # Configuration keys containing dots are passed as arguments, not shell variable names.
-    exec dotnet bin/Release/net8.0/BookKeeper.Api.dll \
+    exec dotnet bin/Release/net10.0/BookKeeper.Api.dll \
         --urls=http://127.0.0.1:0 \
         --Logging:LogLevel:Microsoft.Hosting.Lifetime=Information
 ) >"$api_log" 2>&1 &

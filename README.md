@@ -1,7 +1,7 @@
 # BookKeeper
 
 ## 簡介
-BookKeeper 是一個使用 .NET 8 構建的現代化個人記帳後端 API，採用 **Vertical Slice Architecture** 與 **CQRS** 模式，專注於管理收入 (Incomes)、支出 (Expenditures) 與標籤 (Labels)。專案採用 PostgreSQL 作為資料存儲、MediatR 處理業務邏輯、FluentValidation 進行請求驗證，並完整整合 OpenTelemetry 實現可觀測性。
+BookKeeper 是一個使用 .NET 10 構建的現代化個人記帳後端 API，採用 **Vertical Slice Architecture** 與 **CQRS** 模式，專注於管理收入 (Incomes)、支出 (Expenditures) 與標籤 (Labels)。專案採用 PostgreSQL 作為資料存儲、MediatR 處理業務邏輯、FluentValidation 進行請求驗證，並完整整合 OpenTelemetry 實現可觀測性。
 
 ## 主要功能
 - **完整 CRUD 操作**: `labels`（標籤）、`incomes`（收入）、`expenditures`（支出）
@@ -20,9 +20,9 @@ BookKeeper 是一個使用 .NET 8 構建的現代化個人記帳後端 API，採
 ## 使用技術
 | 類別 | 技術 | 版本 |
 |------|------|------|
-| 運行時 | .NET | 8.0 |
-| ORM | Entity Framework Core | 8.0.21 |
-| 資料庫 | PostgreSQL | 17.2 |
+| 運行時 | .NET | 10.0.16 LTS / SDK 10.0.405 |
+| ORM | Entity Framework Core | 10.0.16 |
+| 資料庫 | PostgreSQL | 17.12 |
 | CQRS | MediatR | 12.5.0 |
 | 驗證 | FluentValidation | 12.0.0 |
 | 可觀測性 | OpenTelemetry | 1.13.1 |
@@ -58,7 +58,7 @@ my-ai-swarm/                 # AI Copilot 記憶系統
 ## 快速開始
 
 ### 前提需求
-- .NET 8 SDK
+- .NET 10 SDK
 - Docker Desktop（推薦）
 - PostgreSQL Client（可選）
 
@@ -66,6 +66,8 @@ my-ai-swarm/                 # AI Copilot 記憶系統
 1. 啟動完整開發環境：
 
 ```bash
+# 用受保護環境變數或 user-secrets 提供至少 32 bytes JWT key，勿提交實際值
+export Jwt__Key="$(openssl rand -hex 32)"
 cd BookKeeper/BookKeeper
 docker compose up --build
 ```
@@ -78,8 +80,8 @@ docker compose up --build
 
 ### 本地執行（不使用 Docker）
 1. 設定連線字串：
-   - 編輯 `BookKeeper.Api/appsettings.Development.json`
-   - 或設定環境變數 `ConnectionStrings__Database`
+   - 設定環境變數 `ConnectionStrings__Database` 與 `Jwt__Key`（至少 32 bytes），或用 .NET user-secrets。
+   - 僅使用本機開發資料庫；不可將正式憑證提交至 Git。
 
 2. 執行專案：
 
@@ -94,6 +96,30 @@ dotnet run --project BookKeeper.Api/BookKeeper.Api.csproj
 ## 開發驗證
 
 本機與 GitHub Actions 共用 [Harness 驗證入口](harness/README.md)：`./harness/verify.sh quick` 執行 .NET 檢查，`./harness/verify.sh smoke` 執行 PostgreSQL API 測試。
+
+### 完整 Harness / CI
+
+從 repo 根目錄執行（使用 Bash、Python 3、Docker Compose v2、.NET 10 SDK；測試資料均為隔離合成資料）：
+
+```bash
+./harness/verify.sh quick
+./harness/verify.sh coverage
+./harness/verify.sh smoke
+./harness/verify.sh observability
+./harness/verify.sh negative
+./harness/verify.sh health
+./harness/verify.sh monitoring
+./harness/verify.sh disaster-recovery
+./harness/verify.sh performance
+./harness/verify.sh security
+./harness/verify.sh security-audit
+```
+
+CI 以實際 PR merge result 執行上述入口，API coverage 至少 80%；不以單次延遲作正式 SLA。安全盤點涵蓋 NuGet、容器 runtime、build inputs 與隔離回滾限定的舊版 images，不承諾零漏洞；若掃描器不可用則失敗。詳見 [Harness](harness/README.md) 與 [Monitoring、告警、安全與復原操作](monitoring/README.md)。監控使用免費自架開源工具，依文件啟停、不開放公網或匿名 Grafana；故障演練不通知外部服務。
+
+### .NET 10 升級與資料庫安全
+
+PostgreSQL 仍使用 17.12；此次維持既有 schema/migrations，不針對正式資料執行 migration。完整 DR Harness 以真實前一版 .NET 8 source + 對應 SDK/runtime 建立舊版 synthetic DB，驗證升級、備份/新儲存復原、舊 API rollback 與重新升級，持久化引擎不降版。過時 .NET 8 SDK/runtime 僅供隔離回滾演練、不可作為日常/正式環境。正式切換前依 runbook 備份並驗證還原，回滾為臨時應變，盡快恢復受支援的 .NET 10。
 
 ## 資料庫管理
 
@@ -270,7 +296,7 @@ BookKeeper 專案配置了完整的 AI Copilot 協作系統，支援 GitHub Copi
 
 ## 參考資源
 
-- [.NET 8 文檔](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-8)
+- [.NET 10 文檔](https://learn.microsoft.com/en-us/dotnet/core/whats-new/dotnet-10)
 - [Entity Framework Core](https://learn.microsoft.com/en-us/ef/core/)
 - [MediatR](https://github.com/jbogard/MediatR/wiki)
 - [FluentValidation](https://docs.fluentvalidation.net/en/latest/)
@@ -282,6 +308,6 @@ BookKeeper 專案配置了完整的 AI Copilot 協作系統，支援 GitHub Copi
 
 ---
 
-**最後更新**: 2026-01-08  
+**最後更新**: 2026-12-24  
 **專案狀態**: ✅ Active Development  
 **維護者**: GitHub Copilot + AI Swarm Agents

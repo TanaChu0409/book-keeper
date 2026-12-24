@@ -174,3 +174,8 @@ DR 使用真實舊版 API source/build 和 Compose runtime settings，但 **保�
 Grafana OSS 與 Python helper 維持同一上游應用程式版本／Alpine stable 分支，透過兩個小型 Dockerfile 更新既有 BusyBox、OpenSSL 或 SQLite packages 至安全的最低修補版本（容許同分支後續更新）。不加入第三方 repo、不改 runtime UID、Grafana 權限、Python receiver 隔離或 DB engine。Compose 會建置 `bookkeeper-local/` images；若需重新取用最新同分支安全 package，執行 `docker compose -f monitoring/compose.yml build --pull --no-cache grafana alert-receiver`（需正常設定既有合成環境 variables），再用原啟動方式驗證。DR 使用同一個 patched Python image 做 archival，回滾仍保留當前 patched images。初次需下載並建置映像；Runtime-only 結果不能與 upstream build-input advisory entries 相加當作實際暴露。
 
 Security audit 會同時保留兩個 upstream inputs 的原始 inventory，以及以 `docker save` 將實際本機建置的 image 傳給 Trivy `--input` 的完整報告，依 immutable Docker image ID 匯出、核對完整有序的 filesystem layer SHA256，保存 Docker 與 scanner config ID；不掛 Docker socket 或帳務資料。Summary 的 role 區分 derived_runtime、derived_build_input、build_only、runtime；兩個 patched image 的 targeted OS package 如仍出現有修復版本的 HIGH/CRITICAL，CI 失敗。其他 binary 或未知修復的 advisory 仍完整揭露於報告，不能視為已清除。不要手動替換第三方的 compiled binary 或 distroless 系統文件；上游 rebuild、受支援的 .NET LTS 遷移另行檢視。未部署正式環境。
+
+
+### .NET 10 LTS 升級
+
+日常 SDK/runtime 使用 10.0.405 / 10.0.16；EF Core 10.0.16、Npgsql provider 與 telemetry 10.0.4。既有 PostgreSQL 17.12 和監控 engine 不變。DR 使用精確前一 .NET 8 安全修補版的 source、原 SDK 8.0.428 container 與 runtime 8.0.34（僅 synthetic rehearsal），檢查實際舊 DB 升級的 schema-only fingerprint 與授權資料讀回、復原後回滾與 reapply；不嘗試不相容的資料引擎降版。Security inventory 將舊版 image 分類為 rollback_only，仍保留原始 findings，勿在正式環境長期運行 EOL runtime。
