@@ -5,7 +5,6 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import tempfile
 from uuid import uuid4
 
 from verify import ROOT
@@ -52,7 +51,9 @@ def run():
         references.update(re.findall(r"^\s*image:\s*([^\s#]+)",source,re.M))
         references.update(re.findall(r"^FROM\s+([^\s]+)",source,re.M))
     references={ref for ref in references if ":" in ref and "$" not in ref}
-    with tempfile.TemporaryDirectory(prefix="bookkeeper-trivy-") as cache:
+    cache = "bookkeeper-trivy-" + uuid4().hex[:16]
+    subprocess.run(["docker","volume","create","--label","bookkeeper.security.synthetic=true",cache],check=True,capture_output=True,timeout=30)
+    try:
         for ref in sorted(references):
             ident=re.sub(r"[^a-zA-Z0-9._-]","_",ref)
             try:
@@ -74,6 +75,13 @@ def run():
                 summary["images"][ref]={"status":"unavailable"}
                 unavailable=True
             print("SECURITY IMAGE "+ref+" "+json.dumps(summary["images"][ref]),flush=True)
+    finally:
+        # The scanner owns files as its container UID; a disposable Docker volume avoids
+        # host-user cleanup permissions and never mounts any checkout or user storage.
+        removed = call(["docker","volume","rm",cache],timeout=30)
+        if removed.returncode:
+            summary["cache_cleanup"]="failed"
+            unavailable=True
     (output/"summary.json").write_text(json.dumps(summary,indent=2))
     print("SECURITY AUDIT "+json.dumps(summary),flush=True)
     if unavailable:
