@@ -155,3 +155,10 @@ docker compose -f monitoring/compose.yml -p bookkeeper-monitor-local exec -T pos
 既有 development 設定曾含固定 JWT key；已移除，任何曾用於真實環境的舊值都應視為已暴露，由擁有者安排輪替及 token 失效（本 PR 不操作正式設定）。本機 API 可用受保護環境變數 `Jwt__Key` 或 .NET user-secrets 組態，至少 32 bytes；請勿打印/提交 key。測試自動產生 ephemeral key。CLI 開發者可先在受保護的 shell 設定 `export Jwt__Key="$(openssl rand -hex 32)"`（或從既有 secret store 讀取穩定且未外洩的 key；重新產生會使舊 token 失效），再執行既有 Docker Compose 啟動指令。Compose pass-through 不會將未設定的變數寫成空 key；Visual Studio 的 dev override 保留只讀 user-secrets 掛載；舊 dev Compose 映射 API/DB/Aspire 僅 127.0.0.1、Aspire 預設 browser-token 驗證。舊 dev DB 的既有預設密碼只允許 local development，不可用正式資料；既有資料卷的資料庫密碼變更需先備份，經核准使用 postgres 管理機制輪替再同步 ConnectionStrings，單改環境變數不會更新已初始化資料庫，也不要刪除資料卷。正式部署需私網、TLS、secret storage、不同帳戶權限及密碼管理政策。Docker 主機權限本身仍可讀容器環境；非 secrets vault。
 
 此 PR 的災難復原回滾進一步編譯真實上一相容 Git 版本 API artifact，確保 DB migration/DB configuration 與 mounted monitoring 設定相同，使用合成資料及隨機 JWT key 測試；不讓 production 回滾重新引入已修正漏洞。
+
+
+### Security runtime patch policy
+
+本批保留 net8.0 / PostgreSQL 17 的相容性邊界，使用 [Microsoft 最後 .NET 8 安全修補版](https://dotnet.microsoft.com/en-us/download/dotnet/8.0) ASP.NET 8.0.34 / SDK 8.0.428（包括 Docker build-only SDK 與 CI），以及 [PostgreSQL 17.12 安全修補](https://www.postgresql.org/docs/17/release-17-12.html)（現有 Compose、Harness、CI 一致）。.NET 8 已終止支援；本次補到最後安全修補版並不代表長期安全，需另規劃受支援的 .NET LTS 版本遷移。NuGet 本次 advisory inventory 無 findings，未隨意改動套件版本。仍須掃描新版 image，依實際 advisory entry 及修補版本評估，不承諾零 CVE；OS 套件尚無 fixed-version 的項目與 build-only 依賴需分流評估。
+
+DR 使用真實舊版 API source/build 和 Compose runtime settings，但 **保留目前安全修補過且資料相容的 container images**；禁止把已用新版 PG/Grafana/Prometheus 開啟的持久化 volume 掛回舊版 engine。若必須退回資料引擎版本，另外使用已核准版本的備份還原到新環境，驗證相容性與資料再切換。本次不操作正式環境，也不恢復漏洞版本到正式用途。
