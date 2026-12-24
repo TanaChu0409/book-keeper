@@ -3,6 +3,7 @@ import base64
 from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -119,12 +120,20 @@ def run():
             with tarfile.open(archive_path) as archive_file:
                 archive_file.extractall(directory, filter="data")
             old_api = directory / "BookKeeper/BookKeeper/BookKeeper.Api"
-            subprocess.run(["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
+            build = subprocess.run(["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
                             "--mount", f"type=bind,source={directory},target=/source",
-                            "-e", "DOTNET_CLI_HOME=/tmp", "-e", "NUGET_PACKAGES=/tmp/nuget",
+                            "-e", "HOME=/tmp", "-e", "DOTNET_CLI_HOME=/tmp", "-e", "NUGET_PACKAGES=/tmp/nuget",
+                            "-e", "XDG_DATA_HOME=/tmp", "-e", "DOTNET_NOLOGO=1",
                             "-w", "/source/BookKeeper/BookKeeper/BookKeeper.Api", ROLLBACK_SDK,
                             "dotnet", "build", "BookKeeper.Api.csproj", "-c", "Release"],
-                           check=True, timeout=360, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+                           timeout=360, capture_output=True, text=True)
+            if build.returncode:
+                # Only categorical build diagnostics, never print environment, sources or credentials.
+                diagnostics = build.stdout + build.stderr
+                codes = sorted(set(re.findall(r"\\b(?:NU|MSB|NETSDK|CS|IDE|CA|S)\\d{4,5}\\b", diagnostics)))
+                categories = [label for label in ("Permission denied", "Access to the path", "Unable to load the service index",
+                                                   "No such file", "UnauthorizedAccessException", "not found", "not supported") if label in diagnostics]
+                raise RuntimeError(f"Previous SDK build failed: exit={build.returncode}, diagnostics={codes}, categories={categories}")
             old_artifact = old_api / "bin/Release/net8.0"
             if not (old_artifact / "BookKeeper.Api.dll").is_file():
                 raise AssertionError("Previous application artifact missing")
