@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import tarfile
 import time
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
@@ -63,8 +64,8 @@ def count(project, env):
 
 def check_compatible_previous():
     # Real earlier Git revision, not a fabricated rollback configuration.
-    # Only compose runtime configuration changed; API source and mounted monitoring configuration must match.
-    paths = ["BookKeeper", "monitoring/collector.yml", "monitoring/prometheus.yml",
+    # Require identical schema migrations/DB configuration and mounted monitoring configs.
+    paths = ["BookKeeper/BookKeeper/BookKeeper.Api/Migrations", "BookKeeper/BookKeeper/BookKeeper.Api/Database", "monitoring/collector.yml", "monitoring/prometheus.yml",
              "monitoring/alerts.yml", "monitoring/alerts.test.yml", "monitoring/blackbox.yml",
              "monitoring/alertmanager.yml", "monitoring/alert_receiver.py", "monitoring/grafana"]
     subprocess.run(["git", "diff", "--quiet", PREVIOUS, "HEAD", "--", *paths], cwd=ROOT, check=True)
@@ -86,6 +87,21 @@ def run():
     try:
         with tempfile.TemporaryDirectory(prefix="bookkeeper-dr-") as folder:
             directory = Path(folder)
+            # Build actual previous application revision, rather than running new code under old config.
+            archive_path = directory / "previous-source.tar"
+            subprocess.run(["git", "archive", "--format=tar", "-o", str(archive_path), PREVIOUS, "BookKeeper"],
+                           cwd=ROOT, check=True, timeout=60)
+            with tarfile.open(archive_path) as archive_file:
+                archive_file.extractall(directory, filter="data")
+            old_api = directory / "BookKeeper/BookKeeper/BookKeeper.Api"
+            subprocess.run(["dotnet", "build", str(old_api / "BookKeeper.Api.csproj"), "-c", "Release"],
+                           cwd=old_api, check=True, timeout=180, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            old_artifact = old_api / "bin/Release/net8.0"
+            if not (old_artifact / "BookKeeper.Api.dll").is_file():
+                raise AssertionError("Previous application artifact missing")
+            previous = previous.replace(
+                "../BookKeeper/BookKeeper/BookKeeper.Api/bin/Release/net8.0:/app:ro",
+                json.dumps(str(old_artifact) + ":/app:ro"))
             compose(source, env, "up", "-d", timeout=360)
             source_api = port(source, env, "api", 8080)
             source_grafana = port(source, env, "grafana", 3000)
@@ -183,7 +199,7 @@ def run():
                             "-f", str(old_path), "up", "-d", "--force-recreate"],
                            env=env, check=True, timeout=240, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             validate_recovery()
-            print(f"PASS: real prior compatible Compose revision {PREVIOUS[:12]} rollback retains recovered data and monitoring.", flush=True)
+            print(f"PASS: real prior compatible API build and Compose revision {PREVIOUS[:12]} rollback retains recovered data and monitoring.", flush=True)
             compose(target, env, "up", "-d", "--force-recreate", timeout=240)
             validate_recovery()
             print("PASS: reapply current Compose revision after rollback; restored state still readable.", flush=True)

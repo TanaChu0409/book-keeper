@@ -112,6 +112,22 @@ jobs:
           path: artifacts/performance/*.json
           if-no-files-found: warn
 
+      - name: Security boundary and malicious input rehearsal
+        timeout-minutes: 5
+        run: ./harness/verify.sh security
+
+      - name: Free NuGet and container vulnerability inventory
+        timeout-minutes: 25
+        run: ./harness/verify.sh security-audit
+
+      - name: Upload advisory inventory
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: bookkeeper-security-audit
+          path: artifacts/security/*.json
+          if-no-files-found: warn
+
       - name: Publish
         if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
         working-directory: BookKeeper/BookKeeper

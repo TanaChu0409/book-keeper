@@ -67,6 +67,7 @@ public sealed class DeleteLabelEndpoint : IEndpoint
 
             return result.Match(Results.NoContent, ApiResults.Problem);
         })
+        .RequireAuthorization()
         .WithTags(Tags.Labels);
     }
 }

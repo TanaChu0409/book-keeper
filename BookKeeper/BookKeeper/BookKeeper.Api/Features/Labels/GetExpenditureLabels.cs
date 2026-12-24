@@ -39,7 +39,7 @@ public static class GetExpenditureLabels
 
             List<LabelResponse> labelQuery = await dbContext
                  .Labels
-                 .Where(l => !l.IsIncome)
+                 .Where(l => !l.IsIncome && l.UserId == userId)
                  .Skip((request.Page - 1) * request.PageSize)
                  .Take(request.PageSize)
                  .OrderByDescending(l => l.CreatedOnUtc)
@@ -77,6 +77,7 @@ public class GetExpenditureLabelsEndpoint : IEndpoint
 
             return result.Match(Results.Ok, ApiResults.Problem);
         })
+        .RequireAuthorization()
         .WithTags(Tags.Labels);
     }
 }

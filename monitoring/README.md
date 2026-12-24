@@ -136,3 +136,22 @@ docker compose -f monitoring/compose.yml -p bookkeeper-monitor-local exec -T pos
 報告 `artifacts/performance/<project>.json` 與 Actions artifact 僅 aggregate 數字。E2E 延遲由 client monotonic clock 計算，nearest-rank P95/P99（120 samples；P99 對個別慢請求敏感）；吞吐 attempts / wall-clock（含 pacing），不是最大容量。PostgreSQL docker stats CPU%/memory usage 及 DB counters/connection samples（含背景與取樣成本），非瞬時峰值。Prometheus histogram P95 與 client P95 不能直接等同。正常流量驗證 5xx=0、無 error/availability 通知；另停止 disposable PG 並持續 4 users concurrent GET 約 40s，驗證 HTTP500、5xx metric、ready firing/resolved、live 不誤警、資料恢復。未持續兩分鐘以觸發 high 5xx/P95 告警；這兩規則仍由既有 promtool 測試，非本輪高負載實測。
 
 至少連跑三次、同版本、相同 CPU/RAM/映像/workload、空閒 runner，比較 P95/P99、吞吐、錯誤率與資源中位數及波動，再討論 SLO/回歸 gate。未設任意效能門檻；CI gate 是正確性與訊號。此小型場景不代表正式 SLA、長期大資料或壓力極限。無付費服務、外部通知、正式資料/部署，所有測試後清理自身 project 與 volumes。
+
+
+## Security Harness
+
+```bash
+./harness/verify.sh quick
+./harness/verify.sh security
+./harness/verify.sh security-audit
+```
+
+安全測試使用隨機獨立本機 Compose 及兩位合成會員；JWT 使用一次性隨機 key。對每個已要求身份的讀寫 route 驗證 anonymous/修改簽章/過期 token 401、普通會員不能查 admin user route (403)、兩方向租戶 read/list/update/delete/foreign-label association 的 404 與原資料完整性。修正 filtered expenditure/income labels 的遺漏 UserId 條件，避免他人標籤外洩；收入、支出、標籤明確 RequireAuthorization（未認證由原 handler 的 400 改 401）。查詢統計使用隔離合成資料。輸入測試包含 SQL-like 字串的 literal 正向儲存、查詢失敗、超長內容、負數、invalid login、malformed JSON；不是全面滲透或攻擊所有輸入。如果遺漏或弱 JWT key，API fail closed。實際 runtime 測試無 privileged、only loopback published ports、Grafana auth、API log private sentinel；原 OTLP Harness 另檢驗真實 logs/traces/metrics。未做 XSS browser rendering、refresh token concurrency/rate limiting 或外部攻擊。
+
+`security-audit` 使用 .NET CLI NuGet public advisories（含 transitive、全部 severity）及固定版本 [Trivy](https://github.com/aquasecurity/trivy/releases/tag/v0.77.0)（公開 vulnerability DB，Docker registry remote image scan HIGH/CRITICAL）。不傳帳務資料，不掛 Docker socket、無 API key；掃描 repo 內 Compose 與 Dockerfile 引用的 image/base/build tags；本機應用程式的 NuGet 另查。Mutable tag 以 report digest/時間標識，不能假設永久相同。Artifact `artifacts/security/summary.json` 及各來源 JSON：findings/no_findings/unavailable；scanner 或 feed 不可用不得當 clean，CI 失敗。初次 inventory 避免把既有 findings 當成未知新 gate：已知漏洞 report-only、不得忽略/隱藏；依實際 fixed version、reachability 與 severity 分 issue 後再設定 regression gate。沒有宣稱全部漏洞都可以安全升級，未發佈公開 vulnerability details。漏洞資料庫更新而非固定 CVE 清單；定期重跑、複核可修補版本。
+
+### 舊 development 環境的安全設定變更
+
+既有 development 設定曾含固定 JWT key；已移除，任何曾用於真實環境的舊值都應視為已暴露，由擁有者安排輪替及 token 失效（本 PR 不操作正式設定）。本機 API 可用受保護環境變數 `Jwt__Key` 或 .NET user-secrets 組態，至少 32 bytes；請勿打印/提交 key。測試自動產生 ephemeral key。Visual Studio 的 dev override 保留只讀 user-secrets 掛載；舊 dev Compose 映射 API/DB/Aspire 僅 127.0.0.1、Aspire 預設 browser-token 驗證。舊 dev DB 的既有預設密碼只允許 local development，不可用正式資料；既有資料卷的資料庫密碼變更需先備份，經核准使用 postgres 管理機制輪替再同步 ConnectionStrings，單改環境變數不會更新已初始化資料庫，也不要刪除資料卷。正式部署需私網、TLS、secret storage、不同帳戶權限及密碼管理政策。Docker 主機權限本身仍可讀容器環境；非 secrets vault。
+
+此 PR 的災難復原回滾進一步編譯真實上一相容 Git 版本 API artifact，確保 DB migration/DB configuration 與 mounted monitoring 設定相同，使用合成資料及隨機 JWT key 測試；不讓 production 回滾重新引入已修正漏洞。

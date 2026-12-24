@@ -102,6 +102,7 @@ public class UpdateLabelEnpoint : IEndpoint
 
             return result.Match(Results.NoContent, ApiResults.Problem);
         })
+        .RequireAuthorization()
         .WithTags(Tags.Labels);
     }
 }

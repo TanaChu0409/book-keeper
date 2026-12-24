@@ -143,6 +143,11 @@ public static class DependencyInjection
 
         JwtAuthOptions? jwtAuthOptions = builder.Configuration.GetSection("Jwt").Get<JwtAuthOptions>();
 
+        if (string.IsNullOrWhiteSpace(jwtAuthOptions?.Key) || Encoding.UTF8.GetByteCount(jwtAuthOptions.Key) < 32)
+        {
+            throw new InvalidOperationException("Configure a JWT signing key of at least 32 bytes via environment or user secrets.");
+        }
+
         builder.Services
             .AddAuthentication(options =>
             {
