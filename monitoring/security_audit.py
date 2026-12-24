@@ -5,11 +5,45 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import tempfile
 from uuid import uuid4
 
 from verify import ROOT
 
 TRIVY = "ghcr.io/aquasecurity/trivy:0.77.0"
+# Runtime images derived only from same-distro upstream images; keep the build inputs
+# in the inventory but do not count their duplicated findings as final runtime exposure.
+DERIVED = {
+    "bookkeeper-local/grafana:12.4.17-alpine-security1": ("grafana/grafana:12.4.17", "grafana", {"busybox", "busybox-binsh", "ssl_client", "libcrypto3", "libssl3"}),
+    "bookkeeper-local/python:3.12.16-alpine3.25-security1": ("python:3.12.16-alpine3.25", "python", {"busybox", "busybox-binsh", "ssl_client", "sqlite-libs"}),
+}
+
+
+def scan_image(ref, cache):
+    common = ["docker", "run", "--rm", "-v", f"{cache}:/root/.cache/trivy"]
+    options = ["image", "--scanners", "vuln", "--severity", "HIGH,CRITICAL", "--format", "json", "--timeout", "3m"]
+    if ref not in DERIVED:
+        return call(common + [TRIVY] + options + ["--image-src", "remote", ref])
+    _, directory, _ = DERIVED[ref]
+    # Rebuild from the checked-out Dockerfile (using normal cache). No local Docker socket
+    # is mounted in Trivy; export only the selected image, never application/user volumes.
+    build = call(["docker", "build", "-t", ref, str(ROOT / "monitoring/images" / directory)])
+    if build.returncode:
+        raise ValueError("Patched image build failed")
+    image_id = call(["docker", "image", "inspect", "--format", "{{.Id}}", ref])
+    if image_id.returncode or not image_id.stdout.strip().startswith("sha256:"):
+        raise ValueError("Patched image inspection failed")
+    with tempfile.TemporaryDirectory(prefix="bookkeeper-audit-") as folder:
+        image_tar = Path(folder) / "image.tar"
+        save = call(["docker", "save", "-o", str(image_tar), ref])
+        if save.returncode:
+            raise ValueError("Patched image export failed")
+        scanned = call(common + ["--mount", f"type=bind,src={image_tar},dst=/scan/image.tar,readonly", TRIVY] + options + ["--input", "/scan/image.tar"])
+    if not scanned.returncode:
+        report = json.loads(scanned.stdout)
+        if report.get("Metadata", {}).get("ImageID") != image_id.stdout.strip():
+            raise ValueError("Patched image scan did not match built image ID")
+    return scanned
 
 
 def call(args, timeout=240):
@@ -20,8 +54,9 @@ def run():
     output = ROOT / "artifacts/security"
     output.mkdir(parents=True, exist_ok=True)
     summary = {"checked_at_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),
-               "nuget":{}, "images":{}, "policy":"initial inventory/report-only findings; scanner failures fail CI"}
+               "nuget":{}, "images":{}, "policy":"inventory/report-only findings; scanner failures or known targeted OS patch regressions fail CI"}
     unavailable = False
+    patch_regression = False
     findings = []
     project_results = {}
     for name in ("BookKeeper.Api","BookKeeper.Api.Tests"):
@@ -65,7 +100,8 @@ def run():
     references=set()
     for path in ("monitoring/compose.yml","harness/compose.smoke.yml",".github/workflows/dotnet.yml",
                  "BookKeeper/BookKeeper/docker-compose.yml",
-                 "BookKeeper/BookKeeper/BookKeeper.Api/Dockerfile"):
+                 "BookKeeper/BookKeeper/BookKeeper.Api/Dockerfile",
+                 *(f"monitoring/images/{directory}/Dockerfile" for _,directory,_ in DERIVED.values())):
         source=(ROOT/path).read_text(encoding="utf-8-sig")
         references.update(re.findall(r"^\s*image:\s*([^\s#]+)",source,re.M))
         references.update(re.findall(r"^FROM\s+([^\s]+)",source,re.M))
@@ -76,9 +112,7 @@ def run():
         for ref in sorted(references):
             ident=re.sub(r"[^a-zA-Z0-9._-]","_",ref)
             try:
-                result=call(["docker","run","--rm","-v",f"{cache}:/root/.cache/trivy",
-                             TRIVY,"image","--image-src","remote","--scanners","vuln",
-                             "--severity","HIGH,CRITICAL","--format","json","--timeout","3m",ref],timeout=240)
+                result=scan_image(ref, cache)
                 if result.returncode:
                     raise ValueError("Image scan failed")
                 report=json.loads(result.stdout)
@@ -87,13 +121,25 @@ def run():
                 entries=[v for row in report["Results"] for v in row.get("Vulnerabilities") or []]
                 findings=len(entries)
                 (output/(ident+".json")).write_text(json.dumps(report,indent=2))
+                role = ("derived_runtime" if ref in DERIVED else "derived_build_input" if ref in {base for base,_,_ in DERIVED.values()}
+                        else "build_only" if "/dotnet/sdk:" in ref else "runtime")
                 summary["images"][ref]={"status":"findings" if findings else "no_findings",
+                                        "role":role,
                                         "high_critical_entries":findings,
                                         "critical_entries":sum(v.get("Severity")=="CRITICAL" for v in entries),
                                         "with_fixed_version":sum(bool(v.get("FixedVersion")) for v in entries),
                                         "unique_advisories":len({v.get("VulnerabilityID") for v in entries}),
                                         "image_id":report["Metadata"].get("ImageID"),
                                         "repo_digests":report["Metadata"].get("RepoDigests",[])}
+                if ref in DERIVED:
+                    # Known patched packages should have no remaining fixable HIGH/CRITICAL OS advisory.
+                    # Keep any residual binary/package findings in the full unfiltered scan and report.
+                    targeted = [v for row in report["Results"] if row.get("Class") == "os-pkgs"
+                                for v in row.get("Vulnerabilities") or []
+                                if v.get("PkgName") in DERIVED[ref][2] and v.get("FixedVersion")]
+                    summary["images"][ref]["targeted_os_fixable_entries"] = len(targeted)
+                    if targeted:
+                        patch_regression = True
             except (ValueError,OSError,subprocess.TimeoutExpired):
                 summary["images"][ref]={"status":"unavailable"}
                 unavailable=True
@@ -109,6 +155,8 @@ def run():
     print("SECURITY AUDIT "+json.dumps(summary),flush=True)
     if unavailable:
         raise SystemExit("One or more advisory sources/scans unavailable; inventory incomplete, not a clean result.")
+    if patch_regression:
+        raise SystemExit("Targeted Alpine security packages still have fixed-version HIGH/CRITICAL entries.")
 
 
 if __name__=="__main__":

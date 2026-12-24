@@ -132,7 +132,9 @@ services:
     <<: *runtime
     mem_limit: 128m
     cpus: 0.25
-    image: python:3.12.16-alpine3.25
+    image: bookkeeper-local/python:3.12.16-alpine3.25-security1
+    build: ./images/python
+    pull_policy: build
     user: "65534"
     command: ["python", "-B", "/app/alert_receiver.py"]
     volumes:
@@ -143,7 +145,9 @@ services:
     <<: *runtime
     mem_limit: 512m
     cpus: 0.75
-    image: grafana/grafana:12.4.17
+    image: bookkeeper-local/grafana:12.4.17-alpine-security1
+    build: ./images/grafana
+    pull_policy: build
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: "${BOOKKEEPER_MONITOR_GRAFANA_PASSWORD:?Set a strong local Grafana password}"

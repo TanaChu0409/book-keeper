@@ -16,7 +16,7 @@ from uuid import uuid4
 from verify import ROOT, compose, eventually, http, json_get, port, run_flow, DATASOURCE_UID, DASHBOARD_UID
 
 PREVIOUS = "7415210375791d01b49c314baa8e67a0f2c7b230"
-ARCHIVER = "python:3.12.16-alpine3.25"
+ARCHIVER = "bookkeeper-local/python:3.12.16-alpine3.25-security1"
 VOLUMES = ("prometheus_data", "grafana_data")
 
 
@@ -76,11 +76,18 @@ def check_compatible_previous():
     # Use the current exact image for each original service; never mount upgraded data in older engines.
     pattern = re.compile(r"^(    image: )([^\s#]+)$", re.MULTILINE)
     current = (ROOT / "monitoring/compose.yml").read_text(encoding="utf-8")
-    current_images = {image.rsplit(":",1)[0]: image for _,image in pattern.findall(current)}
+    # Derived images preserve the same application and distro, with OS fixes only.
+    local_repositories = {"bookkeeper-local/python": "python", "bookkeeper-local/grafana": "grafana/grafana"}
+    current_images = {local_repositories.get(image.rsplit(":",1)[0], image.rsplit(":",1)[0]): image
+                      for _,image in pattern.findall(current)}
     old_images = {image.rsplit(":",1)[0] for _,image in pattern.findall(previous)}
     if not old_images or old_images != set(current_images):
         raise AssertionError("Rollback service images differ; review compatibility explicitly")
-    return pattern.sub(lambda match: match[1]+current_images[match[2].rsplit(":",1)[0]], previous)
+    def patched_image(match):
+        image = current_images[match[2].rsplit(":",1)[0]]
+        # Current project has already built these; never pull a similarly named registry image.
+        return match[1] + image + ("\n    pull_policy: never" if image.startswith("bookkeeper-local/") else "")
+    return pattern.sub(patched_image, previous)
 
 
 def run():

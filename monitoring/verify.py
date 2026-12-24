@@ -96,6 +96,17 @@ def run():
             raise AssertionError("promtool alert rule tests failed.")
         print("PASS: promtool rule tests: healthy/no data, low traffic, API down, DB 503, recovery, 5xx, P95 and scrape missing.", flush=True)
         compose(project, env, "up", "-d", timeout=360)
+        # Verify that the locally patched images, not their unpatched upstream inputs, are actually running.
+        for service, image, expected_user in (("grafana", "bookkeeper-local/grafana:12.4.17-alpine-security1", "472"),
+                                               ("alert-receiver", "bookkeeper-local/python:3.12.16-alpine3.25-security1", "65534")):
+            cid = compose(project, env, "ps", "-q", service).stdout.strip()
+            actual = json.loads(subprocess.run(["docker", "inspect", cid], check=True,
+                                               capture_output=True, text=True, timeout=15).stdout)[0]
+            expected_id = subprocess.run(["docker", "image", "inspect", "--format", "{{.Id}}", image],
+                                         check=True, capture_output=True, text=True, timeout=15).stdout.strip()
+            if actual["Image"] != expected_id or actual["Config"]["User"] != expected_user:
+                raise AssertionError(f"{service}: expected patched image and original effective user")
+        print("PASS: monitoring stack uses local patched images, retaining Grafana and Python receiver non-root users.", flush=True)
         # Check actual runtime settings, not only YAML declarations.
         for service in ("postgres", "api", "collector", "aspire", "blackbox", "prometheus",
                         "alertmanager", "alert-receiver", "grafana"):

@@ -167,3 +167,10 @@ DR 使用真實舊版 API source/build 和 Compose runtime settings，但 **保�
 ### Monitoring security patch batch
 
 版本固定至官方發行版：[Grafana OSS 12.4.17](https://grafana.com/grafana/download/12.4.17?edition=oss)、[Prometheus 3.13.7 LTS](https://prometheus.io/download/)（原 3.5 LTS 已於 2026-07-31 [停止支援](https://prometheus.io/docs/introduction/release-cycle/)，同 major 升至仍支援 LTS）、[Alertmanager 0.35.1](https://github.com/prometheus/alertmanager/releases/tag/v0.35.1)、[Blackbox 0.30.0](https://github.com/prometheus/blackbox_exporter/releases/tag/v0.30.0)、[OTel Collector Contrib 0.167.0](https://github.com/open-telemetry/opentelemetry-collector-releases/releases/tag/v0.167.0)、[Python 3.12.16 Alpine](https://hub.docker.com/_/python/tags?name=3.12.16)、[Aspire Dashboard 13.6.5](https://github.com/microsoft/aspire/releases/tag/v13.6.5)。Aspire 僅獨立 OTLP viewer，不遷移 API framework/AppHost/SDK；13 系列的舊 image repository 仍提供 servicing，保留 browser-token auth 與 private OTLP port。升級前後以完整 Harness 驗證 actual API、metrics/queries/alerts、安全存取及 backup/restore，不降級已更新的資料卷。Trivy 持續回報固定版、digest、HIGH/CRITICAL、修補版本存在與否；若仍有 findings 是後續 remediation 輸入，不代表安全清零。正式環境不得直接使用此合成設定。
+
+
+### 僅更新同發行版的 Alpine OS packages
+
+Grafana OSS 與 Python helper 維持同一上游應用程式版本／Alpine stable 分支，透過兩個小型 Dockerfile 更新既有 BusyBox、OpenSSL 或 SQLite packages 至安全的最低修補版本（容許同分支後續更新）。不加入第三方 repo、不改 runtime UID、Grafana 權限、Python receiver 隔離或 DB engine。Compose 會建置 `bookkeeper-local/` images；若需重新取用最新同分支安全 package，執行 `docker compose -f monitoring/compose.yml build --pull --no-cache grafana alert-receiver`（需正常設定既有合成環境 variables），再用原啟動方式驗證。DR 使用同一個 patched Python image 做 archival，回滾仍保留當前 patched images。初次需下載並建置映像；Runtime-only 結果不能與 upstream build-input advisory entries 相加當作實際暴露。
+
+Security audit 會同時保留兩個 upstream inputs 的原始 inventory，以及以 `docker save` 將實際本機建置的 image 傳給 Trivy `--input` 的完整報告，核對 image ID；不掛 Docker socket 或帳務資料。Summary 的 role 區分 derived_runtime、derived_build_input、build_only、runtime；兩個 patched image 的 targeted OS package 如仍出現有修復版本的 HIGH/CRITICAL，CI 失敗。其他 binary 或未知修復的 advisory 仍完整揭露於報告，不能視為已清除。不要手動替換第三方的 compiled binary 或 distroless 系統文件；上游 rebuild、受支援的 .NET LTS 遷移另行檢視。未部署正式環境。
