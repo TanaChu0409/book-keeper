@@ -23,19 +23,24 @@ def scan_image(ref, cache):
     common = ["docker", "run", "--rm", "-v", f"{cache}:/root/.cache/trivy"]
     options = ["image", "--scanners", "vuln", "--severity", "HIGH,CRITICAL", "--format", "json", "--timeout", "3m"]
     if ref not in DERIVED:
-        return call(common + [TRIVY] + options + ["--image-src", "remote", ref])
+        return call(common + [TRIVY] + options + ["--image-src", "remote", ref]), None
     _, directory, _ = DERIVED[ref]
     # Rebuild from the checked-out Dockerfile (using normal cache). No local Docker socket
     # is mounted in Trivy; export only the selected image, never application/user volumes.
     build = call(["docker", "build", "-t", ref, str(ROOT / "monitoring/images" / directory)])
     if build.returncode:
         raise ValueError(f"Patched image build failed (exit {build.returncode})")
-    image_id = call(["docker", "image", "inspect", "--format", "{{.Id}}", ref])
-    if image_id.returncode or not image_id.stdout.strip().startswith("sha256:"):
+    inspection = call(["docker", "image", "inspect", ref])
+    if inspection.returncode:
         raise ValueError("Patched image inspection failed")
+    inspected = json.loads(inspection.stdout)[0]
+    image_id = inspected["Id"]
+    layers = inspected.get("RootFS", {}).get("Layers")
+    if not image_id.startswith("sha256:") or not layers or not all(re.fullmatch(r"sha256:[0-9a-f]{64}", layer) for layer in layers):
+        raise ValueError("Patched image has no valid filesystem layer identity")
     with tempfile.TemporaryDirectory(prefix="bookkeeper-audit-") as folder:
         image_tar = Path(folder) / "image.tar"
-        save = call(["docker", "save", "-o", str(image_tar), ref])
+        save = call(["docker", "save", "-o", str(image_tar), image_id])
         if save.returncode:
             raise ValueError(f"Patched image export failed (exit {save.returncode})")
         scanned = call(common + ["--mount", f"type=bind,src={image_tar},dst=/scan/image.tar,readonly", TRIVY] + options + ["--input", "/scan/image.tar"])
@@ -44,11 +49,16 @@ def scan_image(ref, cache):
         print(f"Patched image archive scan failed (exit {scanned.returncode}): {scanned.stderr[-500:]}", flush=True)
         raise ValueError("Patched image archive scan failed")
     report = json.loads(scanned.stdout)
-    scanned_id = report.get("Metadata", {}).get("ImageID")
-    if scanned_id != image_id.stdout.strip():
-        print(f"Patched image scan identity: built={image_id.stdout.strip()}, scanned={scanned_id}", flush=True)
-        raise ValueError("Patched image scan did not match built image ID")
-    return scanned
+    metadata = report.get("Metadata", {})
+    scanned_id = metadata.get("ImageID")
+    scanned_layers = metadata.get("DiffIDs") or metadata.get("ImageConfig", {}).get("rootfs", {}).get("diff_ids")
+    # Docker archive transport can normalize config metadata. Vulnerability inventory must
+    # match the exact ordered, uncompressed root filesystem layer digests (not merely tags).
+    if not scanned_layers or scanned_layers != layers:
+        print(f"Patched image filesystem mismatch: built ID={image_id}, scanned ID={scanned_id}, layer counts={len(layers)}/{len(scanned_layers or [])}", flush=True)
+        raise ValueError("Patched image scan did not match built filesystem layers")
+    return scanned, {"local_image_id":image_id, "scanner_image_id":scanned_id,
+                     "filesystem_layer_count":len(layers), "filesystem_layers_verified":True}
 
 
 def call(args, timeout=240):
@@ -117,7 +127,7 @@ def run():
         for ref in sorted(references):
             ident=re.sub(r"[^a-zA-Z0-9._-]","_",ref)
             try:
-                result=scan_image(ref, cache)
+                result,identity=scan_image(ref, cache)
                 if result.returncode:
                     raise ValueError("Image scan failed")
                 report=json.loads(result.stdout)
@@ -137,6 +147,7 @@ def run():
                                         "image_id":report["Metadata"].get("ImageID"),
                                         "repo_digests":report["Metadata"].get("RepoDigests",[])}
                 if ref in DERIVED:
+                    summary["images"][ref].update(identity)
                     # Known patched packages should have no remaining fixable HIGH/CRITICAL OS advisory.
                     # Keep any residual binary/package findings in the full unfiltered scan and report.
                     targeted = [v for row in report["Results"] if row.get("Class") == "os-pkgs"
