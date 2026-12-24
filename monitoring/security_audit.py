@@ -9,7 +9,8 @@ import tempfile
 from uuid import uuid4
 
 from verify import ROOT
-from disaster_recovery import ROLLBACK_RUNTIME, ROLLBACK_SDK
+from disaster_recovery import ROLLBACK_RUNTIME, ROLLBACK_SDK_VERSION
+HISTORICAL_SDK_IMAGE = f"mcr.microsoft.com/dotnet/sdk:{ROLLBACK_SDK_VERSION}"
 
 TRIVY = "ghcr.io/aquasecurity/trivy:0.77.0"
 # Runtime images derived only from same-distro upstream images; keep the build inputs
@@ -122,7 +123,7 @@ def run():
         references.update(re.findall(r"^\s*image:\s*([^\s#]+)",source,re.M))
         references.update(re.findall(r"^FROM\s+([^\s]+)",source,re.M))
     references={ref for ref in references if ":" in ref and "$" not in ref}
-    references.update((ROLLBACK_RUNTIME, ROLLBACK_SDK))
+    references.update((ROLLBACK_RUNTIME, HISTORICAL_SDK_IMAGE))
     cache = "bookkeeper-trivy-" + uuid4().hex[:16]
     subprocess.run(["docker","volume","create","--label","bookkeeper.security.synthetic=true",cache],check=True,capture_output=True,timeout=30)
     try:
@@ -138,7 +139,7 @@ def run():
                 entries=[v for row in report["Results"] for v in row.get("Vulnerabilities") or []]
                 findings=len(entries)
                 (output/(ident+".json")).write_text(json.dumps(report,indent=2))
-                role = ("rollback_only" if ref in (ROLLBACK_RUNTIME, ROLLBACK_SDK) else "derived_runtime" if ref in DERIVED else "derived_build_input" if ref in {base for base,_,_ in DERIVED.values()}
+                role = ("historical_reference" if ref == HISTORICAL_SDK_IMAGE else "rollback_only" if ref == ROLLBACK_RUNTIME else "derived_runtime" if ref in DERIVED else "derived_build_input" if ref in {base for base,_,_ in DERIVED.values()}
                         else "build_only" if "/dotnet/sdk:" in ref else "runtime")
                 summary["images"][ref]={"status":"findings" if findings else "no_findings",
                                         "role":role,

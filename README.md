@@ -216,7 +216,7 @@ flowchart LR
 
 ### .NET 10 升級與資料庫安全
 
-PostgreSQL 仍使用 17.12；此次維持既有 schema/migrations，不針對正式資料執行 migration。完整 DR Harness 以真實前一版 .NET 8 source + 對應 SDK/runtime 建立舊版 synthetic DB，驗證升級、備份/新儲存復原、舊 API rollback 與重新升級，持久化引擎不降版。過時 .NET 8 SDK/runtime 僅供隔離回滾演練、不可作為日常/正式環境。正式切換前依 runbook 備份並驗證還原，回滾為臨時應變，盡快恢復受支援的 .NET 10。
+PostgreSQL 仍使用 17.12；此次維持既有 schema/migrations，不針對正式資料執行 migration。完整 DR Harness 以真實前一版 .NET 8 source + 對應 SDK 8.0.428（並排安裝、只於臨時 archive 精確選用）與 runtime 8.0.34 container 建立舊版 synthetic DB，驗證升級、備份/新儲存復原、舊 API rollback 與重新升級，持久化引擎不降版。如執行 DR，需額外安裝 .NET SDK 8.0.428；過時 .NET 8 SDK/runtime 僅供隔離回滾演練、不可作為日常/正式環境。正式切換前依 runbook 備份並驗證還原，回滾為臨時應變，盡快恢復受支援的 .NET 10。
 
 ## 資料庫管理
 

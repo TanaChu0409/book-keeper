@@ -16,7 +16,7 @@ from uuid import uuid4
 from verify import ROOT, compose, eventually, http, json_get, port, run_flow, DATASOURCE_UID, DASHBOARD_UID
 
 PREVIOUS = "1ef0d4ecc45cbd009b8d0b6f083e7fee24915dad"
-ROLLBACK_SDK = "mcr.microsoft.com/dotnet/sdk:8.0.428"
+ROLLBACK_SDK_VERSION = "8.0.428"
 ROLLBACK_RUNTIME = "mcr.microsoft.com/dotnet/aspnet:8.0.34"
 ARCHIVER = "bookkeeper-local/python:3.12.16-alpine3.25-security1"
 VOLUMES = ("prometheus_data", "grafana_data")
@@ -120,20 +120,19 @@ def run():
             with tarfile.open(archive_path) as archive_file:
                 archive_file.extractall(directory, filter="data")
             old_api = directory / "BookKeeper/BookKeeper/BookKeeper.Api"
-            build = subprocess.run(["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
-                            "--mount", f"type=bind,source={directory},target=/source",
-                            "-e", "HOME=/tmp", "-e", "DOTNET_CLI_HOME=/tmp", "-e", "NUGET_PACKAGES=/tmp/nuget",
-                            "-e", "XDG_DATA_HOME=/tmp", "-e", "DOTNET_NOLOGO=1",
-                            "-w", "/source/BookKeeper/BookKeeper/BookKeeper.Api", ROLLBACK_SDK,
-                            "dotnet", "build", "BookKeeper.Api.csproj", "-c", "Release"],
-                           timeout=360, capture_output=True, text=True)
+            # Use pinned official host SDK installed side-by-side with .NET 10, so
+            # the old actual build is not affected by container bind ownership or SDK roll-forward.
+            (old_api / "global.json").write_text(json.dumps({"sdk": {"version": ROLLBACK_SDK_VERSION,
+                                                                     "rollForward": "disable", "allowPrerelease": False}}))
+            sdk = subprocess.run(["dotnet", "--version"], cwd=old_api, capture_output=True, text=True, timeout=30)
+            if sdk.returncode or sdk.stdout.strip() != ROLLBACK_SDK_VERSION:
+                raise RuntimeError("Install the pinned .NET 8.0.428 SDK side-by-side for isolated rollback build")
+            build = subprocess.run(["dotnet", "build", "BookKeeper.Api.csproj", "-c", "Release"],
+                                   cwd=old_api, timeout=360, capture_output=True, text=True)
             if build.returncode:
-                # Only categorical build diagnostics, never print environment, sources or credentials.
-                diagnostics = build.stdout + build.stderr
-                codes = sorted(set(re.findall(r"\\b(?:NU|MSB|NETSDK|CS|IDE|CA|S)\\d{4,5}\\b", diagnostics)))
-                categories = [label for label in ("Permission denied", "Access to the path", "Unable to load the service index",
-                                                   "No such file", "UnauthorizedAccessException", "not found", "not supported") if label in diagnostics]
-                raise RuntimeError(f"Previous SDK build failed: exit={build.returncode}, diagnostics={codes}, categories={categories}")
+                codes = sorted(set(re.findall(r"\\b(?:NU|MSB|NETSDK|CS|IDE|CA|S)\\d{4,5}\\b", build.stdout + build.stderr)))
+                raise RuntimeError(f"Previous SDK build failed: exit={build.returncode}, diagnostics={codes}")
+            print("PASS: exact previous .NET 8 SDK selected and prior API built.", flush=True)
             old_artifact = old_api / "bin/Release/net8.0"
             if not (old_artifact / "BookKeeper.Api.dll").is_file():
                 raise AssertionError("Previous application artifact missing")

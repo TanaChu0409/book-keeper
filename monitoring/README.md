@@ -178,4 +178,4 @@ Security audit 會同時保留兩個 upstream inputs 的原始 inventory，以�
 
 ### .NET 10 LTS 升級
 
-日常 SDK/runtime 使用 10.0.405 / 10.0.16；EF Core 10.0.16、Npgsql provider 與 telemetry 10.0.4。既有 PostgreSQL 17.12 和監控 engine 不變。DR 使用精確前一 .NET 8 安全修補版的 source、原 SDK 8.0.428 container 與 runtime 8.0.34（僅 synthetic rehearsal），檢查實際舊 DB 升級的 schema-only fingerprint 與授權資料讀回、復原後回滾與 reapply；不嘗試不相容的資料引擎降版。Security inventory 將舊版 image 分類為 rollback_only，仍保留原始 findings，勿在正式環境長期運行 EOL runtime。
+日常 SDK/runtime 使用 10.0.405 / 10.0.16；EF Core 10.0.16、Npgsql provider 與 telemetry 10.0.4。既有 PostgreSQL 17.12 和監控 engine 不變。DR 使用精確前一 .NET 8 安全修補版的 source、side-by-side 原 SDK 8.0.428（以 archive 內臨時 global.json 嚴格選版）及 runtime 8.0.34 container（僅 synthetic rehearsal），檢查實際舊 DB 升級的 schema-only fingerprint 與授權資料讀回、復原後回滾與 reapply；不嘗試不相容的資料引擎降版。DR 本機需額外安裝指定的舊 SDK（日常由 global.json 使用 .NET 10）；CI side-by-side 安裝。Security inventory 將舊 runtime 分類為 rollback_only，舊 SDK image 僅 historical_reference（實際 build 由原 SDK host 安裝），仍保留原始 findings，勿在正式環境長期運行 EOL runtime。
