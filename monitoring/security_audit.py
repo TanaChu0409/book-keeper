@@ -22,25 +22,43 @@ def run():
     summary = {"checked_at_utc":datetime.datetime.now(datetime.timezone.utc).isoformat(),
                "nuget":{}, "images":{}, "policy":"initial inventory/report-only findings; scanner failures fail CI"}
     unavailable = False
-    solution = ROOT / "BookKeeper/BookKeeper/BookKeeper.sln"
-    try:
-        result = call(["dotnet","list",str(solution),"package","--vulnerable","--include-transitive","--format","json"])
-        if result.returncode or "NU1900" in result.stderr or "NU1900" in result.stdout:
-            raise ValueError("NuGet advisory feed unavailable")
-        report = json.loads(result.stdout)
-        if not report.get("projects") or not isinstance(report.get("version"),int):
-            raise ValueError("Invalid NuGet report")
-        count=0
-        for project in report["projects"]:
-            for framework in project.get("frameworks",[]):
-                for group in ("topLevelPackages","transitivePackages"):
-                    for package in framework.get(group,[]):
-                        count += len(package.get("vulnerabilities",[]))
-        (output/"nuget.json").write_text(json.dumps(report,indent=2))
-        summary["nuget"]={"status":"findings" if count else "no_findings","advisory_entries":count}
-    except (ValueError, OSError, subprocess.TimeoutExpired):
-        summary["nuget"]={"status":"unavailable"}
-        unavailable=True
+    findings = []
+    project_results = {}
+    for name in ("BookKeeper.Api","BookKeeper.Api.Tests"):
+        project = ROOT / "BookKeeper/BookKeeper" / name / (name+".csproj")
+        try:
+            # The solution also includes a Docker Compose dcproj; audit each actual NuGet project.
+            inventory = call(["dotnet","list",str(project),"package","--include-transitive","--format","json","--output-version","1"])
+            result = call(["dotnet","list",str(project),"package","--vulnerable","--include-transitive","--format","json","--output-version","1"])
+            for scanned in (inventory,result):
+                diagnostics = scanned.stderr + scanned.stdout
+                if scanned.returncode or "NU1900" in diagnostics or "NU1905" in diagnostics:
+                    print(f"NuGet {name}: command/feed unavailable (returncode {scanned.returncode})",flush=True)
+                    raise ValueError("NuGet advisory/inventory unavailable")
+            graph = json.loads(inventory.stdout)
+            report = json.loads(result.stdout)
+            if not graph.get("projects") or str(report.get("version"))!="1" or not isinstance(report.get("projects"),list):
+                raise ValueError("Invalid NuGet JSON report")
+            for item in report["projects"]:
+                for framework in item.get("frameworks",[]):
+                    for group in ("topLevelPackages","transitivePackages"):
+                        for package in framework.get(group,[]):
+                            for vuln in package.get("vulnerabilities",[]):
+                                findings.append({"project":name,"kind":group,"package":package.get("id"),
+                                                 "version":package.get("resolvedVersion"),"severity":vuln.get("severity"),
+                                                 "advisory":vuln.get("advisoryurl") or vuln.get("advisoryUrl")})
+            (output/(name+"-nuget.json")).write_text(json.dumps(report,indent=2))
+            project_findings = [row for row in findings if row["project"]==name]
+            project_results[name]={"status":"findings" if project_findings else "no_findings",
+                                    "advisory_entries":len(project_findings)}
+        except (ValueError,OSError,subprocess.TimeoutExpired) as error:
+            project_results[name]={"status":"unavailable","reason":type(error).__name__}
+            unavailable=True
+    (output/"nuget-findings.json").write_text(json.dumps(findings,indent=2))
+    summary["nuget"]={"status":"unavailable" if any(x["status"]=="unavailable" for x in project_results.values()) else
+                      ("findings" if findings else "no_findings"),
+                      "advisory_entries":len(findings),"projects":project_results}
+    print("SECURITY NUGET "+json.dumps(summary["nuget"]),flush=True)
 
     # Actual image references, including both default/dev and optional monitoring compose,
     # and Dockerfile base/build images. Locally built API is covered by base + NuGet inventory.
@@ -65,10 +83,14 @@ def run():
                 report=json.loads(result.stdout)
                 if "SchemaVersion" not in report or "Metadata" not in report or not report.get("Results"):
                     raise ValueError("Incomplete image inventory")
-                findings=sum(len(row.get("Vulnerabilities") or []) for row in report["Results"])
+                entries=[v for row in report["Results"] for v in row.get("Vulnerabilities") or []]
+                findings=len(entries)
                 (output/(ident+".json")).write_text(json.dumps(report,indent=2))
                 summary["images"][ref]={"status":"findings" if findings else "no_findings",
                                         "high_critical_entries":findings,
+                                        "critical_entries":sum(v.get("Severity")=="CRITICAL" for v in entries),
+                                        "with_fixed_version":sum(bool(v.get("FixedVersion")) for v in entries),
+                                        "unique_advisories":len({v.get("VulnerabilityID") for v in entries}),
                                         "image_id":report["Metadata"].get("ImageID"),
                                         "repo_digests":report["Metadata"].get("RepoDigests",[])}
             except (ValueError,OSError,subprocess.TimeoutExpired):
