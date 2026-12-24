@@ -3,6 +3,7 @@ import base64
 from hashlib import sha256
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
@@ -69,8 +70,17 @@ def check_compatible_previous():
              "monitoring/alerts.yml", "monitoring/alerts.test.yml", "monitoring/blackbox.yml",
              "monitoring/alertmanager.yml", "monitoring/alert_receiver.py", "monitoring/grafana"]
     subprocess.run(["git", "diff", "--quiet", PREVIOUS, "HEAD", "--", *paths], cwd=ROOT, check=True)
-    return subprocess.run(["git", "show", f"{PREVIOUS}:monitoring/compose.yml"],
-                          cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    previous = subprocess.run(["git", "show", f"{PREVIOUS}:monitoring/compose.yml"],
+                              cwd=ROOT, check=True, capture_output=True, text=True).stdout
+    # Roll back application/configuration, not security-patched or persistent storage engines.
+    # Use the current exact image for each original service; never mount upgraded data in older engines.
+    pattern = re.compile(r"^(    image: )([^\s#]+)$", re.MULTILINE)
+    current = (ROOT / "monitoring/compose.yml").read_text(encoding="utf-8")
+    current_images = {image.rsplit(":",1)[0]: image for _,image in pattern.findall(current)}
+    old_images = {image.rsplit(":",1)[0] for _,image in pattern.findall(previous)}
+    if not old_images or old_images != set(current_images):
+        raise AssertionError("Rollback service images differ; review compatibility explicitly")
+    return pattern.sub(lambda match: match[1]+current_images[match[2].rsplit(":",1)[0]], previous)
 
 
 def run():
@@ -199,7 +209,7 @@ def run():
                             "-f", str(old_path), "up", "-d", "--force-recreate"],
                            env=env, check=True, timeout=240, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             validate_recovery()
-            print(f"PASS: real prior compatible API build and Compose revision {PREVIOUS[:12]} rollback retains recovered data and monitoring.", flush=True)
+            print(f"PASS: real prior compatible API build and Compose settings on current patched images; revision {PREVIOUS[:12]} rollback retains recovered data and monitoring.", flush=True)
             compose(target, env, "up", "-d", "--force-recreate", timeout=240)
             validate_recovery()
             print("PASS: reapply current Compose revision after rollback; restored state still readable.", flush=True)

@@ -63,7 +63,8 @@ def run():
     # Actual image references, including both default/dev and optional monitoring compose,
     # and Dockerfile base/build images. Locally built API is covered by base + NuGet inventory.
     references=set()
-    for path in ("monitoring/compose.yml","BookKeeper/BookKeeper/docker-compose.yml",
+    for path in ("monitoring/compose.yml","harness/compose.smoke.yml",".github/workflows/dotnet.yml",
+                 "BookKeeper/BookKeeper/docker-compose.yml",
                  "BookKeeper/BookKeeper/BookKeeper.Api/Dockerfile"):
         source=(ROOT/path).read_text(encoding="utf-8-sig")
         references.update(re.findall(r"^\s*image:\s*([^\s#]+)",source,re.M))

@@ -10,7 +10,7 @@ on:
       - "**"
 
 env:
-  DOTNET_VERSION: "8.x"
+  DOTNET_VERSION: "8.0.428"
 
 jobs:
   build:
@@ -19,7 +19,7 @@ jobs:
 
     services:
       postgres:
-        image: postgres:17.2
+        image: postgres:17.12
         env:
           POSTGRES_DB: bookkeeper_smoke
           POSTGRES_USER: bookkeeper_smoke
