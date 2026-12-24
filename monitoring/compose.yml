@@ -62,7 +62,7 @@ services:
     <<: *runtime
     mem_limit: 384m
     cpus: 0.75
-    image: otel/opentelemetry-collector-contrib:0.128.0
+    image: otel/opentelemetry-collector-contrib:0.167.0
     command: ["--config=/etc/otelcol-contrib/config.yaml"]
     volumes:
       - ./collector.yml:/etc/otelcol-contrib/config.yaml:ro
@@ -73,9 +73,10 @@ services:
     <<: *runtime
     mem_limit: 768m
     cpus: 0.75
-    image: mcr.microsoft.com/dotnet/aspire-dashboard:9.3
+    image: mcr.microsoft.com/dotnet/aspire-dashboard:13.6.5
     environment:
-      DOTNET_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "false"
+      ASPIRE_DASHBOARD_UNSECURED_ALLOW_ANONYMOUS: "false"
+      Dashboard__Frontend__AuthMode: BrowserToken
       ASPIRE_DASHBOARD_TELEMETRY_OPTOUT: "true"
       Dashboard__TelemetryLimits__MaxLogCount: "5000"
       Dashboard__TelemetryLimits__MaxTraceCount: "5000"
@@ -90,7 +91,7 @@ services:
     <<: *runtime
     mem_limit: 128m
     cpus: 0.25
-    image: prom/blackbox-exporter:v0.27.0
+    image: prom/blackbox-exporter:v0.30.0
     command: ["--config.file=/etc/blackbox/config.yml"]
     volumes:
       - ./blackbox.yml:/etc/blackbox/config.yml:ro
@@ -99,7 +100,7 @@ services:
     <<: *runtime
     mem_limit: 768m
     cpus: 1.0
-    image: prom/prometheus:v3.5.0
+    image: prom/prometheus:v3.13.7
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
@@ -119,7 +120,7 @@ services:
     <<: *runtime
     mem_limit: 256m
     cpus: 0.5
-    image: prom/alertmanager:v0.28.1
+    image: prom/alertmanager:v0.35.1
     command: ["--config.file=/etc/alertmanager/alertmanager.yml", "--storage.path=/alertmanager", "--cluster.listen-address=", "--data.retention=48h"]
     volumes:
       - ./alertmanager.yml:/etc/alertmanager/alertmanager.yml:ro
@@ -131,7 +132,7 @@ services:
     <<: *runtime
     mem_limit: 128m
     cpus: 0.25
-    image: python:3.12.10-alpine
+    image: python:3.12.16-alpine3.25
     user: "65534"
     command: ["python", "-B", "/app/alert_receiver.py"]
     volumes:
@@ -142,7 +143,7 @@ services:
     <<: *runtime
     mem_limit: 512m
     cpus: 0.75
-    image: grafana/grafana:12.4.0
+    image: grafana/grafana:12.4.17
     environment:
       GF_SECURITY_ADMIN_USER: admin
       GF_SECURITY_ADMIN_PASSWORD: "${BOOKKEEPER_MONITOR_GRAFANA_PASSWORD:?Set a strong local Grafana password}"
