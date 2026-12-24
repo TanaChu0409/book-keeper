@@ -12,6 +12,8 @@
     <PackageVersion Include="Microsoft.AspNetCore.Identity.EntityFrameworkCore" Version="10.0.16" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Tools" Version="10.0.16" />
+    <!-- Explicit transitive security pin required by the restored graph. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
     <PackageVersion Include="Microsoft.VisualStudio.Azure.Containers.Tools.Targets" Version="1.22.1" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
