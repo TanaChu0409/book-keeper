@@ -1,0 +1,9 @@
+flowchart LR
+    API["API / OTLP exporter"] --> Collector["OTel Collector"]
+    Collector --> Aspire["Aspire: traces / logs"]
+    Collector --> Prom["Prometheus: HTTP metrics"]
+    Probe["Blackbox exporter"] -->|HTTP health| API
+    Probe --> Prom
+    Prom --> Grafana["Grafana dashboard"]
+    Prom --> AM["Alertmanager"]
+    AM --> Receiver["Local receiver"]

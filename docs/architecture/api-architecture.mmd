@@ -1,0 +1,12 @@
+flowchart LR
+    Client["API client / Swagger"] --> API["ASP.NET Core Minimal API"]
+    API --> Auth["JWT authentication / Authorization"]
+    Auth --> Slice["Feature endpoint"]
+    Slice --> Validate["FluentValidation"]
+    Validate --> CQRS["MediatR command / query handler"]
+    CQRS --> EF["EF Core DbContext"]
+    EF --> DB[("PostgreSQL 17")]
+    Job["Quartz scheduled statistics"] --> EF
+    API -.-> OTEL["OpenTelemetry"]
+    EF -.-> OTEL
+    OTEL -.-> Aspire["Aspire Dashboard"]

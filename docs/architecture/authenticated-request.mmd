@@ -1,0 +1,18 @@
+sequenceDiagram
+    participant C as Client
+    participant A as API
+    participant H as Handler
+    participant D as PostgreSQL
+    participant O as OTLP receiver
+    C->>A: POST /api/expenditures and Bearer token
+    A->>A: Authenticate and validate request
+    alt Unauthenticated or invalid
+        A-->>C: 401 or validation 400
+    else Valid authenticated request
+        A->>H: MediatR command with user context
+        H->>D: Check ownership and save data
+        D-->>H: Result
+        H-->>A: Domain result
+        A-->>C: HTTP response
+    end
+    A-->>O: Traces, metrics and safe logs via OTLP

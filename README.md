@@ -21,20 +21,7 @@ BookKeeper 是一個使用 .NET 10 構建的現代化個人記帳後端 API，�
 
 BookKeeper 是單一 ASP.NET Core API（不是 microservices）。Vertical Slice 將同一功能的輸入、驗證、業務操作與 HTTP 結果集中維護；共用元件處理認證、EF Core、例外、排程與 telemetry。
 
-```mermaid
-flowchart LR
-    Client["API client / Swagger"] --> API["ASP.NET Core Minimal API"]
-    API --> Auth["JWT authentication / Authorization"]
-    Auth --> Slice["Feature endpoint"]
-    Slice --> Validate["FluentValidation"]
-    Validate --> CQRS["MediatR command / query handler"]
-    CQRS --> EF["EF Core DbContext"]
-    EF --> DB[("PostgreSQL 17")]
-    Job["Quartz scheduled statistics"] --> EF
-    API -.-> OTEL["OpenTelemetry"]
-    EF -.-> OTEL
-    OTEL -.-> Aspire["Aspire Dashboard"]
-```
+![BookKeeper API architecture and data flow](docs/architecture/api-architecture.svg)
 
 - **端點與 Contracts**：接收 HTTP 路由與 JSON DTO，轉換為 command/query，將結果映射到 HTTP 狀態與回應。不是將 controller/service/repository 逐層重複包裝。
 - **Feature Handler / Entities**：處理收入、支出、標籤、認證、使用者與統計的行為。驗證金額、日期與身分，保留擁有者條件；禁止跨帳號讀寫。
@@ -44,26 +31,7 @@ flowchart LR
 
 #### 一次受保護的寫入請求
 
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant A as API
-    participant H as Handler
-    participant D as PostgreSQL
-    participant O as OTLP receiver
-    C->>A: POST /api/expenditures and Bearer token
-    A->>A: Authenticate and validate request
-    alt Unauthenticated or invalid
-        A-->>C: 401 or validation 400
-    else Valid authenticated request
-        A->>H: MediatR command with user context
-        H->>D: Check ownership and save data
-        D-->>H: Result
-        H-->>A: Domain result
-        A-->>C: HTTP response
-    end
-    A-->>O: Traces, metrics and safe logs via OTLP
-```
+![Authenticated expenditure request sequence](docs/architecture/authenticated-request.svg)
 
 認證與資料授權是兩層：JWT 驗證失敗攔截在 API；已登入不代表可存取別人的資料。請勿把 token、真實帳務內容、帳號或 exception stack trace 寫入公開報告。
 
@@ -190,17 +158,7 @@ CI 以實際 PR merge result 執行上述入口，API coverage 至少 80%；不�
 
 開發 Compose 將 OTLP 資料送入 Aspire。另一份獨立 monitoring Compose 提供 Grafana/Prometheus 告警與健康監控，不需雲端帳號或額外費用。
 
-```mermaid
-flowchart LR
-    API["API / OTLP exporter"] --> Collector["OTel Collector"]
-    Collector --> Aspire["Aspire: traces / logs"]
-    Collector --> Prom["Prometheus: HTTP metrics"]
-    Probe["Blackbox exporter"] -->|HTTP health| API
-    Probe --> Prom
-    Prom --> Grafana["Grafana dashboard"]
-    Prom --> AM["Alertmanager"]
-    AM --> Receiver["Local receiver"]
-```
+![BookKeeper observability and monitoring flow](docs/architecture/observability-monitoring.svg)
 
 - Prometheus 的業務 HTTP metrics 排除 health traffic，Grafana 顯示 API rate、5xx ratio、P95、live/ready；無流量不是零延遲。Blackbox 狀態反映 HTTP probes。
 - Collector 將 trace/logs 傳入本機 Aspire，監控只聚合必要的 metrics labels。Security Harness 檢驗私密 sentinel 未洩漏，但不能代替完整正式資安評估。
