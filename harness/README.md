@@ -4,7 +4,7 @@
 
 ## 快速檢查
 
-需要 .NET 8 SDK，不用啟動資料庫：
+需要 .NET 10 SDK，不用啟動資料庫：
 
 ```bash
 ./harness/verify.sh quick
@@ -21,7 +21,7 @@
 ./harness/verify.sh smoke
 ```
 
-預設會為每次執行建立獨立的 Compose project、PostgreSQL 17.2 和資料卷。project 名稱含 worktree 識別碼及每次執行的隨機值。同一台電腦的不同 worktree 可並行，Docker 與 Kestrel 各自分配 loopback port，不佔用固定 port。測試會透過 HTTP 註冊、建標籤、新增支出並讀回。
+預設會為每次執行建立獨立的 Compose project、PostgreSQL 17.12 和資料卷。project 名稱含 worktree 識別碼及每次執行的隨機值。同一台電腦的不同 worktree 可並行，Docker 與 Kestrel 各自分配 loopback port，不佔用固定 port。測試會透過 HTTP 註冊、建標籤、新增支出並讀回。
 
 不論成功或失敗，腳本都會停止自己的 API，並移除該次 Compose project 的容器、網路和測試資料卷。失敗會輸出診斷日誌。若因強制中斷或 Docker 失聯而未能自動清理，請在原 worktree 根目錄，使用該次輸出的完整 project 名稱：
 

@@ -36,7 +36,7 @@ def api(db_port, otlp_port):
     # unavailable dependency cannot prevent probing the running HTTP process.
     with tempfile.NamedTemporaryFile() as log:
         process = subprocess.Popen(
-            ["dotnet", "bin/Release/net8.0/BookKeeper.Api.dll",
+            ["dotnet", "bin/Release/net10.0/BookKeeper.Api.dll",
              "--urls=http://127.0.0.1:0", "--Logging:LogLevel:Microsoft.Hosting.Lifetime=Information"],
             cwd="BookKeeper.Api", env=env, stdout=log, stderr=subprocess.STDOUT,
         )

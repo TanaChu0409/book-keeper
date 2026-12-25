@@ -15,7 +15,9 @@ from uuid import uuid4
 
 from verify import ROOT, compose, eventually, http, json_get, port, run_flow, DATASOURCE_UID, DASHBOARD_UID
 
-PREVIOUS = "7415210375791d01b49c314baa8e67a0f2c7b230"
+PREVIOUS = "1ef0d4ecc45cbd009b8d0b6f083e7fee24915dad"
+ROLLBACK_SDK_VERSION = "8.0.428"
+ROLLBACK_RUNTIME = "mcr.microsoft.com/dotnet/aspnet:8.0.34"
 ARCHIVER = "bookkeeper-local/python:3.12.16-alpine3.25-security1"
 VOLUMES = ("prometheus_data", "grafana_data")
 
@@ -72,22 +74,29 @@ def check_compatible_previous():
     subprocess.run(["git", "diff", "--quiet", PREVIOUS, "HEAD", "--", *paths], cwd=ROOT, check=True)
     previous = subprocess.run(["git", "show", f"{PREVIOUS}:monitoring/compose.yml"],
                               cwd=ROOT, check=True, capture_output=True, text=True).stdout
-    # Roll back application/configuration, not security-patched or persistent storage engines.
-    # Use the current exact image for each original service; never mount upgraded data in older engines.
-    pattern = re.compile(r"^(    image: )([^\s#]+)$", re.MULTILINE)
+    # The exact previous .NET 8 application requires its original runtime. Only the
+    # API runtime and its output mount may differ; keep every persistent engine unchanged.
     current = (ROOT / "monitoring/compose.yml").read_text(encoding="utf-8")
-    # Derived images preserve the same application and distro, with OS fixes only.
-    local_repositories = {"bookkeeper-local/python": "python", "bookkeeper-local/grafana": "grafana/grafana"}
-    current_images = {local_repositories.get(image.rsplit(":",1)[0], image.rsplit(":",1)[0]): image
-                      for _,image in pattern.findall(current)}
-    old_images = {image.rsplit(":",1)[0] for _,image in pattern.findall(previous)}
-    if not old_images or old_images != set(current_images):
-        raise AssertionError("Rollback service images differ; review compatibility explicitly")
-    def patched_image(match):
-        image = current_images[match[2].rsplit(":",1)[0]]
-        # Current project has already built these; never pull a similarly named registry image.
-        return match[1] + image + ("\n    pull_policy: never" if image.startswith("bookkeeper-local/") else "")
-    return pattern.sub(patched_image, previous)
+    expected = previous.replace(ROLLBACK_RUNTIME, "mcr.microsoft.com/dotnet/aspnet:10.0.16").replace(
+        "/bin/Release/net8.0:", "/bin/Release/net10.0:")
+    if current != expected:
+        raise AssertionError("Unexpected Compose change; review rollback compatibility explicitly")
+    return previous
+
+
+def previous_up(project, env, old_path):
+    subprocess.run(["docker", "compose", "-p", project, "--project-directory", str(ROOT / "monitoring"),
+                    "-f", str(old_path), "up", "-d", "--force-recreate"],
+                   env=env, check=True, timeout=360, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+
+def schema_digest(project, env):
+    schema = compose(project, env, "exec", "-T", "postgres", "pg_dump", "-U", "bookkeeper_smoke",
+                     "--schema-only", "--no-owner", "--no-privileges", "bookkeeper_smoke").stdout
+    lines = [line for line in schema.splitlines() if not line.startswith(("\\restrict ", "\\unrestrict "))]
+    if not any("CREATE TABLE" in line for line in lines):
+        raise AssertionError("Expected nonempty database schema dump")
+    return sha256("\n".join(lines).encode()).hexdigest()
 
 
 def run():
@@ -111,15 +120,28 @@ def run():
             with tarfile.open(archive_path) as archive_file:
                 archive_file.extractall(directory, filter="data")
             old_api = directory / "BookKeeper/BookKeeper/BookKeeper.Api"
-            subprocess.run(["dotnet", "build", str(old_api / "BookKeeper.Api.csproj"), "-c", "Release"],
-                           cwd=old_api, check=True, timeout=180, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            # Use pinned official host SDK installed side-by-side with .NET 10, so
+            # the old actual build is not affected by container bind ownership or SDK roll-forward.
+            (old_api / "global.json").write_text(json.dumps({"sdk": {"version": ROLLBACK_SDK_VERSION,
+                                                                     "rollForward": "disable", "allowPrerelease": False}}))
+            sdk = subprocess.run(["dotnet", "--version"], cwd=old_api, capture_output=True, text=True, timeout=30)
+            if sdk.returncode or sdk.stdout.strip() != ROLLBACK_SDK_VERSION:
+                raise RuntimeError("Install the pinned .NET 8.0.428 SDK side-by-side for isolated rollback build")
+            build = subprocess.run(["dotnet", "build", "BookKeeper.Api.csproj", "-c", "Release"],
+                                   cwd=old_api, timeout=360, capture_output=True, text=True)
+            if build.returncode:
+                codes = sorted(set(re.findall(r"\\b(?:NU|MSB|NETSDK|CS|IDE|CA|S)\\d{4,5}\\b", build.stdout + build.stderr)))
+                raise RuntimeError(f"Previous SDK build failed: exit={build.returncode}, diagnostics={codes}")
+            print("PASS: exact previous .NET 8 SDK selected and prior API built.", flush=True)
             old_artifact = old_api / "bin/Release/net8.0"
             if not (old_artifact / "BookKeeper.Api.dll").is_file():
                 raise AssertionError("Previous application artifact missing")
             previous = previous.replace(
                 "../BookKeeper/BookKeeper/BookKeeper.Api/bin/Release/net8.0:/app:ro",
                 json.dumps(str(old_artifact) + ":/app:ro"))
-            compose(source, env, "up", "-d", timeout=360)
+            old_path = directory / "previous-compose.yml"
+            old_path.write_text(previous)
+            previous_up(source, env, old_path)
             source_api = port(source, env, "api", 8080)
             source_grafana = port(source, env, "grafana", 3000)
             # Kestrel may reset early connections while the fresh API initializes.
@@ -130,6 +152,15 @@ def run():
             expected = json_get(source_api + path, bearer)
             if first[3] not in json.dumps(expected) or count(source, env) != 1:
                 raise AssertionError("Synthetic baseline expenditure absent")
+            before_schema = schema_digest(source, env)
+            compose(source, env, "up", "-d", "--force-recreate", timeout=360)
+            source_api = port(source, env, "api", 8080)
+            source_grafana = port(source, env, "grafana", 3000)
+            eventually("upgraded API ready", lambda: http(source_api + "/health/ready")[0] == 200)
+            eventually("old expenditure readable after upgrade", lambda: json_get(source_api + path, bearer) == expected)
+            if count(source, env) != 1 or schema_digest(source, env) != before_schema:
+                raise AssertionError("Database schema/data unexpectedly changed by framework upgrade")
+            print("PASS: existing .NET 8 database and authenticated expenditure survive actual .NET 10 upgrade without schema changes.", flush=True)
             eventually("initial Grafana configuration",
                        lambda: json_get(source_grafana + "/api/dashboards/uid/" + DASHBOARD_UID, auth).get("dashboard"))
             body = json.dumps({"dashboard": {"id": None, "uid": extra_uid, "title": "Synthetic DR persistent dashboard",
@@ -148,8 +179,12 @@ def run():
 
             eventually("source monitoring scrape history", lambda: history(source_grafana)
                        and float(history(source_grafana)[0]["value"][1]) == 5)
-            history_at = time.time()
+            eventually("settled monitoring history", lambda: history(source_grafana, time.time() - 15)
+                       and float(history(source_grafana, time.time() - 15)[0]["value"][1]) == 5)
+            history_at = time.time() - 15
             historical = history(source_grafana, history_at)
+            if not historical or float(historical[0]["value"][1]) != 5:
+                raise AssertionError("Expected persisted healthy historical sample")
             # Freeze writers before archiving Prometheus and Grafana files; PostgreSQL uses a consistent logical snapshot.
             compose(source, env, "stop", "grafana", "prometheus")
             dump = directory / "database.dump"
@@ -200,6 +235,8 @@ def run():
                 eventually("restored provisioned Grafana configuration",
                            lambda: json_get(grafana + "/api/dashboards/uid/" + DASHBOARD_UID, auth).get("dashboard"))
                 eventually("restored Prometheus historical sample", lambda: history(grafana, history_at) == historical)
+                if schema_digest(target, env) != before_schema:
+                    raise AssertionError("Recovered/rolled-back database schema changed")
                 if count(target, env) != 1 or second[3] in json.dumps(json_get(api + path, bearer)):
                     raise AssertionError("Unexpected recovered record count or post-backup expenditure")
                 eventually("current restored monitoring operational", lambda: history(grafana)
@@ -210,13 +247,9 @@ def run():
 
             # Rollback actual previous compatible compose revision against the recovered volumes.
             # --project-directory fixes relative bind paths to the existing monitoring directory.
-            old_path = directory / "previous-compose.yml"
-            old_path.write_text(previous)
-            subprocess.run(["docker", "compose", "-p", target, "--project-directory", str(ROOT / "monitoring"),
-                            "-f", str(old_path), "up", "-d", "--force-recreate"],
-                           env=env, check=True, timeout=240, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            previous_up(target, env, old_path)
             validate_recovery()
-            print(f"PASS: real prior compatible API build and Compose settings on current patched images; revision {PREVIOUS[:12]} rollback retains recovered data and monitoring.", flush=True)
+            print(f"PASS: real prior .NET 8 API build and runtime with unchanged persistent engines; revision {PREVIOUS[:12]} rollback retains recovered data and monitoring.", flush=True)
             compose(target, env, "up", "-d", "--force-recreate", timeout=240)
             validate_recovery()
             print("PASS: reapply current Compose revision after rollback; restored state still readable.", flush=True)

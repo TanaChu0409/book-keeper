@@ -10,7 +10,8 @@ on:
       - "**"
 
 env:
-  DOTNET_VERSION: "8.0.428"
+  DOTNET_VERSION: "10.0.405"
+  ROLLBACK_SDK_VERSION: "8.0.428"
 
 jobs:
   build:
@@ -49,7 +50,9 @@ jobs:
       - name: Setup .NET
         uses: actions/setup-dotnet@v4
         with:
-          dotnet-version: ${{ env.DOTNET_VERSION }}
+          dotnet-version: |
+            ${{ env.ROLLBACK_SDK_VERSION }}
+            ${{ env.DOTNET_VERSION }}
 
       - name: Quick verification
         run: ./harness/verify.sh quick
