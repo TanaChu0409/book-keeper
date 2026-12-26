@@ -1,6 +1,7 @@
 ﻿using BookKeeper.Api;
 using BookKeeper.Api.Endpoints;
 using BookKeeper.Api.Extensions;
+using BookKeeper.Api.Middleware;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
@@ -30,6 +31,7 @@ app.UseHttpsRedirection();
 app.UseExceptionHandler();
 
 app.UseAuthentication();
+app.UseMiddleware<WebSessionProtection>();
 app.UseAuthorization();
 
 app.MapEndpoints();
