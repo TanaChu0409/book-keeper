@@ -6,7 +6,8 @@ namespace BookKeeper.Api.Middleware;
 internal sealed class WebSessionProtection(RequestDelegate next)
 {
     public static bool UsesBrowserCookie(HttpContext context) =>
-        context.Request.IsHttps && !context.Request.Headers.ContainsKey("Authorization")
+        context.Request.Path.StartsWithSegments("/api") && context.Request.IsHttps
+        && !context.Request.Headers.ContainsKey("Authorization")
         && context.Request.Cookies.ContainsKey(WebSession.CookieName);
 
     public async Task InvokeAsync(HttpContext context, IAntiforgery antiforgery)
