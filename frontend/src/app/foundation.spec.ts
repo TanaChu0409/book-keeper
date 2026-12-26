@@ -5,6 +5,7 @@ import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
 import { routes } from './app';
 import { Api, expireOnUnauthorized } from './core/api';
+import { Settings } from './features/ledger-pages';
 import { formatTwd, parseAmount, taipeiDate } from './shared/money';
 
 describe('BookKeeper connected UI', () => {
@@ -64,6 +65,25 @@ describe('BookKeeper connected UI', () => {
       '{"items":[{"id":"entry-id","incomeName":"Big salary","incomeDateOnLocal":"2026-12-26","amount":9007199254740993,"label":{"id":"label-id","name":"Salary"}}],"page":1,"totalCount":1}',
     );
     expect((await read).items[0].amount).toBe(9007199254740993n);
+  });
+
+  it('clears categories from the previous kind when loading the new kind fails', async () => {
+    const fixture = TestBed.createComponent(Settings);
+    fixture.detectChanges();
+    http.expectOne('/api/labels/expenditures?page=1&pageSize=20').flush(
+      '{"items":[{"id":"transport","name":"舊的支出分類","isIncome":false}],"page":1,"totalCount":1}',
+    );
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('舊的支出分類');
+    });
+    fixture.componentInstance.openKind('income');
+    http.expectOne('/api/labels/incomes?page=1&pageSize=20').flush('', { status: 500, statusText: 'Server Error' });
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('無法載入分類');
+    });
+    expect(fixture.nativeElement.textContent).not.toContain('舊的支出分類');
   });
 
   it('renders the login route without preloading business data', async () => {

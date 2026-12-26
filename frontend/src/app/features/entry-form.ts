@@ -72,6 +72,7 @@ export class EntryForm implements OnInit {
   async setKind(kind: TransactionKind): Promise<void> {
     if (this.kind !== kind) {
       this.kind = kind;
+      this.categories = null;
       this.selected = null;
       this.form.controls.category.reset();
       await this.loadCategories(1);

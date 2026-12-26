@@ -114,6 +114,7 @@ export class Settings implements OnInit {
 
   openKind(kind: TransactionKind): void {
     this.kind = kind;
+    this.result = null;
     this.confirming = null;
     this.reset();
     void this.load(1);
@@ -155,7 +156,8 @@ export class Settings implements OnInit {
     this.busy = true;
     try {
       const page = this.editing ? this.result?.page ?? 1 : 1;
-      await this.api.saveCategory(this.kind, name, this.editing?.id);
+      const kind = this.editing ? (this.editing.isIncome ? 'income' : 'expense') : this.kind;
+      await this.api.saveCategory(kind, name, this.editing?.id);
       this.reset();
       await this.load(page);
     } catch (error) {
