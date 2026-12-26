@@ -1,0 +1,45 @@
+<div class="page-heading">
+  <h1>帳務紀錄</h1>
+  <a mat-button routerLink="/new">新增一筆</a>
+</div>
+<section class="paper" aria-label="帳務紀錄列表">
+  <div class="entry-kinds" role="group" aria-label="交易類型">
+    <button type="button" [disabled]="busy" [attr.aria-pressed]="kind === 'expense'" (click)="setKind('expense')">支出</button>
+    <button type="button" [disabled]="busy" [attr.aria-pressed]="kind === 'income'" (click)="setKind('income')">收入</button>
+  </div>
+  @if (loading) { <p role="status">載入交易中…</p> }
+  @if (error) {
+    <p class="form-notice field-error" role="alert">{{ error }}</p>
+    <button mat-button type="button" (click)="load(result?.page ?? 1)">重新載入</button>
+  }
+  @if (!loading && result; as page) {
+    @if (page.items.length) {
+      <ul class="record-list">
+        @for (entry of page.items; track entry.id) {
+          <li>
+            <div class="record-main">
+              <div><strong>{{ entry.name }}</strong><small>{{ entry.category.name }} · {{ entry.date }}</small></div>
+              <strong [class.positive]="entry.kind === 'income'">{{ money(entry.kind === 'income' ? entry.amount : -entry.amount) }}</strong>
+            </div>
+            <div class="record-actions">
+              <a mat-button [routerLink]="['/transactions', entry.kind, entry.id, 'edit']" [attr.aria-label]="'編輯 ' + entry.name">編輯</a>
+              <button mat-button type="button" [attr.aria-label]="'刪除 ' + entry.name" (click)="confirming = entry.id">刪除</button>
+            </div>
+            @if (confirming === entry.id) {
+              <div class="confirmation">
+                <p>要刪除「{{ entry.name }}」嗎？</p>
+                <button mat-button type="button" [disabled]="busy" (click)="confirming = null">取消</button>
+                <button mat-flat-button type="button" [disabled]="busy" (click)="remove(entry)">確認刪除</button>
+              </div>
+            }
+          </li>
+        }
+      </ul>
+      @if (page.hasPreviousPage || page.hasNextPage) {
+        <app-page-controls [page]="page.page" [previous]="page.hasPreviousPage" [next]="page.hasNextPage" (pageChange)="load($event)" />
+      }
+    } @else {
+      <p class="empty-state">目前沒有{{ kind === 'income' ? '收入' : '支出' }}紀錄。</p>
+    }
+  }
+</section>

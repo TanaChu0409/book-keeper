@@ -1,0 +1,57 @@
+<div class="page-heading"><h1>設定</h1></div>
+@if (error) { <p class="form-notice field-error" role="alert">{{ error }}</p> }
+<div class="account-grid">
+  <section class="paper" aria-labelledby="account-heading">
+    <div class="panel-heading"><h2 id="account-heading">帳號</h2></div>
+    <p>{{ api.profile()?.name }}</p>
+    <p>{{ api.profile()?.email }}</p>
+    <button mat-button type="button" [disabled]="busy" (click)="logout()">登出</button>
+  </section>
+  <section class="paper" aria-labelledby="theme-heading">
+    <div class="panel-heading"><h2 id="theme-heading">外觀主題</h2></div>
+    <div class="entry-kinds" role="group" aria-label="外觀主題">
+      @for (option of themes; track option.value) {
+        <button type="button" [attr.aria-pressed]="theme.choice() === option.value"
+          (click)="theme.choice.set(option.value)">{{ option.label }}</button>
+      }
+    </div>
+  </section>
+</div>
+<section class="paper categories-panel" aria-labelledby="category-heading">
+  <div class="panel-heading"><h2 id="category-heading">分類管理</h2></div>
+  <div class="entry-kinds" role="group" aria-label="分類類型">
+    <button type="button" [disabled]="busy" [attr.aria-pressed]="kind === 'expense'" (click)="openKind('expense')">支出</button>
+    <button type="button" [disabled]="busy" [attr.aria-pressed]="kind === 'income'" (click)="openKind('income')">收入</button>
+  </div>
+  <form class="form-fields category-form" (submit)="$event.preventDefault(); save()">
+    <label>{{ editing ? '修改分類名稱' : '分類名稱' }}<input [formControl]="name" required maxlength="500"></label>
+    <button mat-flat-button type="submit" [disabled]="busy">{{ editing ? '儲存分類' : '新增分類' }}</button>
+    @if (editing) { <button mat-button type="button" [disabled]="busy" (click)="reset()">取消</button> }
+  </form>
+  @if (loading) { <p role="status">載入分類中…</p> }
+  @if (!loading && error) { <button mat-button type="button" [disabled]="busy" (click)="load(result?.page ?? 1)">重新載入</button> }
+  @if (!loading && result; as page) {
+    @if (!page.items.length) { <p class="empty-state">目前還沒有分類。</p> }
+    <ul class="record-list">
+      @for (category of page.items; track category.id) {
+        <li>
+          <strong>{{ category.name }}</strong>
+          <div class="record-actions">
+            <button mat-button type="button" [disabled]="busy" [attr.aria-label]="'編輯分類 ' + category.name" (click)="edit(category)">編輯</button>
+            <button mat-button type="button" [disabled]="busy" [attr.aria-label]="'刪除分類 ' + category.name" (click)="confirming = category">刪除</button>
+          </div>
+          @if (confirming?.id === category.id) {
+            <div class="confirmation">
+              <p>要刪除分類「{{ category.name }}」嗎？</p>
+              <button mat-button type="button" [disabled]="busy" (click)="confirming = null">取消</button>
+              <button mat-flat-button type="button" [disabled]="busy" (click)="remove()">確認刪除</button>
+            </div>
+          }
+        </li>
+      }
+    </ul>
+    @if (page.hasPreviousPage || page.hasNextPage) {
+      <app-page-controls [page]="page.page" [previous]="page.hasPreviousPage" [next]="page.hasNextPage" (pageChange)="load($event)" />
+    }
+  }
+</section>

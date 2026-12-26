@@ -29,7 +29,7 @@
         },
         "serve": {
           "builder": "@angular/build:dev-server",
-          "options": { "buildTarget": "bookkeeper:build:development" }
+          "options": { "buildTarget": "bookkeeper:build:development", "ssl": true, "proxyConfig": "proxy.conf.json" }
         },
         "test": {
           "builder": "@angular/build:unit-test",
