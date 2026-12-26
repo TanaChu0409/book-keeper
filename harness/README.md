@@ -22,7 +22,7 @@
 
 同一個入口供本機及 GitHub Actions 使用。依 lockfile 安裝，執行 ESLint、Angular production build、Vitest、npm 依賴稽核（高風險與重大等級使檢查失敗）。這個模式使用合成資料，獨立於 API 測試與覆蓋率門檻。
 
-要預覽第一階段介面，執行 `cd frontend`、`npm ci`、`npm start`，再開啟 `http://localhost:4200`。示範交易只留在頁面記憶體；重新整理會載入初始示範資料。
+要在本機串接，使用暫用 PostgreSQL 與 API 的 `https` launch profile（`https://localhost:7193`）。讓 Node 信任本機 API 開發憑證（例如在開發程序設定 `NODE_EXTRA_CA_CERTS` 指向已匯出的公用 PEM）。在 `frontend/` 執行 `npm ci` 和 `npm start`，再開啟 `https://localhost:4200`。Angular HTTPS 開發入口將 `/api/**` 代理到 API，Cookie 會話使用同源請求。前端 Harness 的 HTTP 測試使用替身；真實資料驗收仍須使用隔離的 API 與 PostgreSQL。
 
 ## PostgreSQL smoke test
 
