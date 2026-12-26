@@ -19,6 +19,7 @@ export class EntryForm implements OnInit {
   private readonly router = inject(Router);
   readonly dialog = inject(MatDialogRef<EntryForm, boolean>, { optional: true });
   readonly id = this.dialog ? null : this.route.snapshot.paramMap.get('id');
+  entryReady = !this.id;
   readonly form = inject(FormBuilder).nonNullable.group({
     amount: ['', [Validators.required, Validators.maxLength(18)]],
     name: ['', [Validators.required, Validators.maxLength(80)]],
@@ -35,15 +36,19 @@ export class EntryForm implements OnInit {
   error = '';
   loadError = false;
   private request = 0;
+  private categoryPage = 1;
 
   async ngOnInit(): Promise<void> {
     if (this.route.snapshot.paramMap.get('kind') === 'income') this.kind = 'income';
     if (this.id) {
+      this.loading = true;
+      this.loadError = false;
       try {
         const entry = await this.api.entry(this.kind, this.id);
         this.form.patchValue({ amount: entry.amount.toString(), name: entry.name, date: entry.date });
         this.selected = await this.api.category(entry.category.id);
         if (this.selected) this.form.controls.category.setValue(this.selected.id);
+        this.entryReady = true;
       } catch {
         this.loading = false;
         this.loadError = true;
@@ -79,7 +84,12 @@ export class EntryForm implements OnInit {
     }
   }
 
+  retryLoad(): Promise<void> {
+    return this.entryReady ? this.loadCategories(this.categoryPage) : this.ngOnInit();
+  }
+
   async loadCategories(page: number): Promise<void> {
+    this.categoryPage = page;
     const current = ++this.request;
     this.loading = true;
     this.loadError = false;

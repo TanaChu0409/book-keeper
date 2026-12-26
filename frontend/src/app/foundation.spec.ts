@@ -6,6 +6,7 @@ import { RouterTestingHarness } from '@angular/router/testing';
 import { routes } from './app';
 import { Api, expireOnUnauthorized } from './core/api';
 import { Settings } from './features/ledger-pages';
+import { EntryForm } from './features/entry-form';
 import { formatTwd, parseAmount, taipeiDate } from './shared/money';
 
 describe('BookKeeper connected UI', () => {
@@ -84,6 +85,27 @@ describe('BookKeeper connected UI', () => {
       expect(fixture.nativeElement.textContent).toContain('無法載入分類');
     });
     expect(fixture.nativeElement.textContent).not.toContain('舊的支出分類');
+  });
+
+  it('waits for transaction details before displaying editable controls', async () => {
+    const harness = await RouterTestingHarness.create();
+    const navigation = harness.navigateByUrl('/transactions/expense/entry-id/edit', EntryForm);
+    const profile = await vi.waitFor(() => http.expectOne('/api/users/me'));
+    profile.flush('{"name":"測試","email":"profile@example.test"}');
+    const entry = await vi.waitFor(() => http.expectOne('/api/expenditures/entry-id'));
+    await navigation;
+    expect(harness.routeNativeElement?.textContent).toContain('載入交易中');
+    expect(harness.routeNativeElement?.querySelector('input')).toBeNull();
+
+    entry.flush('{"id":"entry-id","paymentName":"原交易","paymentDateOnLocal":"2026-12-26","amount":200,"label":{"id":"travel","name":"交通"}}');
+    const label = await vi.waitFor(() => http.expectOne('/api/labels/travel'));
+    label.flush('{"id":"travel","name":"交通","isIncome":false}');
+    const categories = await vi.waitFor(() => http.expectOne('/api/labels/expenditures?page=1&pageSize=20'));
+    categories.flush('{"items":[{"id":"travel","name":"交通","isIncome":false}],"page":1,"totalCount":1}');
+    await vi.waitFor(() => {
+      harness.detectChanges();
+      expect(harness.routeNativeElement?.querySelector<HTMLInputElement>('input[inputmode="numeric"]')?.value).toBe('200');
+    });
   });
 
   it('renders the login route without preloading business data', async () => {
