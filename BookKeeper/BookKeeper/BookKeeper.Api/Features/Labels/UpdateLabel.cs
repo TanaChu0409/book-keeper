@@ -62,6 +62,7 @@ public static class UpdateLabel
 
             Label? label = await dbContext.Labels.FirstOrDefaultAsync(
                 l => l.Id == request.Id &&
+                     !l.IsDeleted &&
                      l.UserId == userId,
                 cancellationToken);
 
