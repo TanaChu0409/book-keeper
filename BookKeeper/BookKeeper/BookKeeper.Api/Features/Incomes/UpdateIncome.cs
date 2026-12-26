@@ -35,7 +35,7 @@ public static class UpdateIncome
                 .MaximumLength(500);
 
             RuleFor(x => x.Amount)
-                .GreaterThan(0);
+                .WholeTwdAmount();
 
             RuleFor(x => x.IncomeDateOnUtc)
                 .GreaterThan(DateOnly.MinValue);

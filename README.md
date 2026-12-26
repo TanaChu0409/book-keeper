@@ -240,6 +240,8 @@ curl -H 'Authorization: Bearer <ACCESS_TOKEN>' 'http://127.0.0.1:9000/api/expend
 - JWT Bearer 驗證，Access Token 需放在 `Authorization: Bearer {token}`。
 - Refresh Token 採單一活躍策略，新簽發會清除舊值。
 
+收入、支出與分類列表的 `page` 從 1 開始，`pageSize` 可使用 1 至 100。列表以建立時間及 ID 由新到舊排序，`totalCount` 是目前帳號符合條件的總筆數。已刪除的分類從選擇列表移除，歷史交易仍顯示原分類名稱。交易金額接受 1 到 999,999,999,999,999,999 的新台幣整數，含小數的值回傳 HTTP 400。
+
 ### Labels（標籤管理）
 | HTTP | 端點 | 功能 |
 |------|------|------|

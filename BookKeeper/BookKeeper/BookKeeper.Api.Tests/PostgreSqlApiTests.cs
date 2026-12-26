@@ -136,6 +136,36 @@ public class PostgreSqlApiTests : IClassFixture<BookKeeperTestHost>
     }
 
     [Fact]
+    public async Task LookupPagesCountOwnedRowsAndExcludeDeletedLabelsWhileHistoryKeepsTheName()
+    {
+        using HttpClient owner = _host.CreateClient();
+        await Register(owner);
+        string archived = await CreateLabel(owner, "Archived category", true);
+        string active = await CreateLabel(owner, "Current category", true);
+        var income = new { incomeName = "Income", incomeDateOnUtc = "2026-01-15", labelId = archived, amount = 9007199254740993m };
+        string first = await Send<string>(owner, HttpMethod.Post, "/api/incomes", income);
+        string second = await Send<string>(owner, HttpMethod.Post, "/api/incomes", income with { labelId = active });
+
+        JsonElement pageOne = await Send<JsonElement>(owner, HttpMethod.Get, "/api/incomes?pageSize=1");
+        Assert.Equal(2, pageOne.GetProperty("totalCount").GetInt32());
+        Assert.True(pageOne.GetProperty("hasNextPage").GetBoolean());
+        Assert.Equal(second, pageOne.GetProperty("items")[0].GetProperty("id").GetString());
+        JsonElement pageTwo = await Send<JsonElement>(owner, HttpMethod.Get, "/api/incomes?page=2&pageSize=1");
+        Assert.Equal(first, pageTwo.GetProperty("items")[0].GetProperty("id").GetString());
+        Assert.Equal(income.amount, pageTwo.GetProperty("items")[0].GetProperty("amount").GetDecimal());
+        await AssertStatus(owner, HttpMethod.Get, "/api/incomes?page=2147483647&pageSize=100", HttpStatusCode.BadRequest);
+        await AssertStatus(owner, HttpMethod.Post, "/api/incomes", HttpStatusCode.BadRequest, income with { amount = 1.25m });
+
+        await AssertStatus(owner, HttpMethod.Delete, $"/api/labels/{archived}", HttpStatusCode.NoContent);
+        await AssertStatus(owner, HttpMethod.Post, "/api/incomes", HttpStatusCode.NotFound, income);
+        JsonElement labelPage = await Send<JsonElement>(owner, HttpMethod.Get, "/api/labels/incomes?pageSize=1");
+        Assert.Equal(1, labelPage.GetProperty("totalCount").GetInt32());
+        Assert.Equal(active, labelPage.GetProperty("items")[0].GetProperty("id").GetString());
+        JsonElement history = await Send<JsonElement>(owner, HttpMethod.Get, $"/api/incomes/{first}");
+        Assert.Equal("Archived category", history.GetProperty("label").GetProperty("name").GetString());
+    }
+
+    [Fact]
     public async Task ReportingJobsUseTaipeiPeriodsAndUpdateExistingRows()
     {
         using HttpClient client = _host.CreateClient();
