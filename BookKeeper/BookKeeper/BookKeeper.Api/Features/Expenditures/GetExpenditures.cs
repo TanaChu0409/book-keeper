@@ -1,4 +1,4 @@
-﻿using System.Dynamic;
+using System.Dynamic;
 using BookKeeper.Api.Contracts.Common;
 using BookKeeper.Api.Contracts.Expenditures;
 using BookKeeper.Api.Database;
@@ -38,13 +38,20 @@ public static class GetExpenditures
                         ErrorType.Problem));
             }
 
-            List<ExpenditureResponse> expenditureQuery = await dbContext
-                .Expenditures
-                .Where(e => e.UserId == userId)
-                .Include(e => e.Label)
-                .Skip((request.Page - 1) * request.PageSize)
-                .Take(request.PageSize)
+            if (!PageRequest.TryGetOffset(request.Page, request.PageSize, out int offset))
+            {
+                return Result.Failure<PaginationResult<ExpenditureResponse>>(PageRequest.Invalid);
+            }
+
+            IQueryable<Expenditure> owned = dbContext.Expenditures.AsNoTracking()
+                .Where(e => e.UserId == userId);
+            int totalCount = await owned.CountAsync(cancellationToken);
+
+            List<ExpenditureResponse> expenditureQuery = await owned
                 .OrderByDescending(e => e.CreatedOnUtc)
+                .ThenByDescending(e => e.Id)
+                .Skip(offset)
+                .Take(request.PageSize)
                 .Select(e => new ExpenditureResponse
                 {
                     Id = e.Id,
@@ -64,7 +71,7 @@ public static class GetExpenditures
                 Items = expenditureQuery,
                 Page = request.Page,
                 PageSize = request.PageSize,
-                TotalCount = expenditureQuery.Count
+                TotalCount = totalCount
             };
         }
     }

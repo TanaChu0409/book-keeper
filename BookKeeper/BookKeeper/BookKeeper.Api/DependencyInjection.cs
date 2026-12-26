@@ -3,11 +3,13 @@ using System.Text;
 using BookKeeper.Api.Clock;
 using BookKeeper.Api.Database;
 using BookKeeper.Api.Endpoints;
+using BookKeeper.Api.Features.Auth;
 using BookKeeper.Api.Health;
 using BookKeeper.Api.Middleware;
 using BookKeeper.Api.Services;
 using BookKeeper.Api.Settings;
 using FluentValidation;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
@@ -122,6 +124,8 @@ public static class DependencyInjection
         builder.Services.AddMemoryCache();
 
         builder.Services.AddScoped<UserContext>();
+        builder.Services.AddScoped<AccountCredentials>();
+        builder.Services.AddScoped<WebSession>();
 
         return builder;
     }
@@ -136,6 +140,7 @@ public static class DependencyInjection
 
     public static WebApplicationBuilder AddAuthenticationService(this WebApplicationBuilder builder)
     {
+        const string apiAuthentication = "BookKeeper.Api";
         builder.Services.AddIdentity<IdentityUser, IdentityRole>()
             .AddEntityFrameworkStores<ApplicationIdentityDbContext>();
 
@@ -151,8 +156,25 @@ public static class DependencyInjection
         builder.Services
             .AddAuthentication(options =>
             {
-                options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
+                options.DefaultAuthenticateScheme = apiAuthentication;
                 options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
+                options.DefaultForbidScheme = JwtBearerDefaults.AuthenticationScheme;
+            })
+            .AddPolicyScheme(apiAuthentication, null, options =>
+            {
+                options.ForwardDefaultSelector = context => WebSessionProtection.UsesBrowserCookie(context)
+                    ? WebSession.Scheme
+                    : JwtBearerDefaults.AuthenticationScheme;
+            })
+            .AddCookie(WebSession.Scheme, options =>
+            {
+                options.Cookie.Name = WebSession.CookieName;
+                options.Cookie.Path = "/";
+                options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+                options.Cookie.HttpOnly = true;
+                options.Cookie.SameSite = SameSiteMode.Strict;
+                options.SlidingExpiration = false;
+                options.EventsType = typeof(WebSession);
             })
             .AddJwtBearer(options =>
             {
@@ -164,6 +186,18 @@ public static class DependencyInjection
                 };
             });
 
+        builder.Services.AddOptions<CookieAuthenticationOptions>(WebSession.Scheme)
+            .Configure<TimeProvider>((options, clock) => options.TimeProvider = clock);
+        builder.Services.AddAntiforgery(options =>
+        {
+            options.HeaderName = WebSessionEndpoints.CsrfHeader;
+            options.SuppressReadingTokenFromFormBody = true;
+            options.Cookie.Name = "__Host-BookKeeperCSRF";
+            options.Cookie.Path = "/";
+            options.Cookie.SecurePolicy = CookieSecurePolicy.Always;
+            options.Cookie.HttpOnly = true;
+            options.Cookie.SameSite = SameSiteMode.Strict;
+        });
         builder.Services.AddAuthorization();
 
         return builder;

@@ -31,7 +31,7 @@ public static class CreateIncome
                 .MaximumLength(500);
 
             RuleFor(x => x.Amount)
-                .GreaterThan(0);
+                .WholeTwdAmount();
 
             RuleFor(x => x.IncomeDateOnUtc)
                 .GreaterThan(DateOnly.MinValue);
@@ -76,6 +76,7 @@ public static class CreateIncome
                 x =>
                     x.Id == request.LabelId &&
                     x.IsIncome &&
+                    !x.IsDeleted &&
                     x.UserId == userId,
                 cancellationToken);
 
