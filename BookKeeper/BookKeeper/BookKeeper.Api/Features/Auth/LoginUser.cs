@@ -43,6 +43,7 @@ public static class LoginUser
         ApplicationDbContext applicationDbContext,
         ApplicationIdentityDbContext identityDbContext,
         TokenProvider tokenProvider,
+        AccountCredentials credentials,
         IValidator<Command> validator,
         IOptions<JwtAuthOptions> jwtOptions,
         IDateTimeProvider dateTimeProvider)
@@ -66,31 +67,13 @@ public static class LoginUser
             applicationDbContext.Database.SetDbConnection(identityDbContext.Database.GetDbConnection());
             await applicationDbContext.Database.UseTransactionAsync(transaction.GetDbTransaction(), cancellationToken);
 
-            IdentityUser? identityUser = await userManager.FindByEmailAsync(request.Email);
-            if (identityUser is null)
+            Result<IdentityUser> authenticated = await credentials.VerifyAsync(request.Email, request.Password, cancellationToken);
+            if (authenticated.IsFailure)
             {
-                return InvalidCredentials();
+                return Result.Failure<AccessTokenDto>(authenticated.Error);
             }
 
-            bool isPasswordValid = await userManager.CheckPasswordAsync(identityUser, request.Password);
-            if (!isPasswordValid)
-            {
-                return InvalidCredentials();
-            }
-
-            User? user = await applicationDbContext.Users
-                .AsNoTracking()
-                .FirstOrDefaultAsync(u => u.IdentityId == identityUser.Id, cancellationToken);
-
-            if (user is null)
-            {
-                return Result.Failure<AccessTokenDto>(
-                    new Error(
-                        "Login.UserProfileNotFound",
-                        "The user profile was not found.",
-                        ErrorType.NotFound));
-            }
-
+            IdentityUser identityUser = authenticated.Value;
             IList<string> roles = await userManager.GetRolesAsync(identityUser);
 
             AccessTokenDto tokens = tokenProvider.Create(
@@ -108,13 +91,6 @@ public static class LoginUser
 
             return tokens;
         }
-
-        private Result<AccessTokenDto> InvalidCredentials() =>
-            Result.Failure<AccessTokenDto>(
-                new Error(
-                    "Login.InvalidCredentials",
-                    "Invalid email or password.",
-                    ErrorType.Unauthorized));
 
         private async Task RotateRefreshTokenAsync(
             string identityUserId,

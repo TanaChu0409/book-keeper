@@ -17,6 +17,7 @@ using Microsoft.EntityFrameworkCore.Infrastructure;
 using Microsoft.EntityFrameworkCore.Migrations;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Quartz;
 using Xunit;
 
@@ -25,10 +26,93 @@ namespace BookKeeper.Api.Tests;
 [Trait("Category", "PostgreSql")]
 public class PostgreSqlApiTests : IClassFixture<BookKeeperTestHost>
 {
+    private const string WebSessionPath = "/api/web/session";
+    private const string CsrfHeader = "X-BookKeeper-CSRF";
     private static readonly System.Text.Json.JsonSerializerOptions WebJson = new(JsonSerializerDefaults.Web);
     private readonly BookKeeperTestHost _host;
 
     public PostgreSqlApiTests(BookKeeperTestHost host) => _host = host;
+
+    [Fact]
+    public async Task BrowserSessionsProtectWritesReopenUntilExpiryAndRevokeOnLogout()
+    {
+        var clock = new BrowserClock();
+        using HttpClient browser = _host.CreateBrowserClient(clock);
+        string email = $"{Guid.NewGuid():N}@example.test";
+        var registration = new RegisterUserRequest
+        {
+            Email = email,
+            Name = "Browser session tests",
+            Password = BookKeeperTestHost.Password,
+            ConfirmPassword = BookKeeperTestHost.Password,
+        };
+        var login = new LoginUserRequest { Email = email, Password = BookKeeperTestHost.Password };
+
+        using HttpResponseMessage rejectedRegistration = await browser.PostAsJsonAsync($"{WebSessionPath}/register", registration);
+        Assert.Equal(HttpStatusCode.BadRequest, rejectedRegistration.StatusCode);
+        using HttpResponseMessage register = await SendBrowserPost(browser, $"{WebSessionPath}/register", registration);
+        Assert.Equal(HttpStatusCode.OK, register.StatusCode);
+        Assert.Empty(await register.Content.ReadAsStringAsync());
+        string setCookie = Assert.Single(register.Headers.GetValues("Set-Cookie"), value =>
+            value.StartsWith("__Host-BookKeeperSession=", StringComparison.Ordinal));
+        Assert.Contains("secure", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("httponly", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("samesite=strict", setCookie, StringComparison.OrdinalIgnoreCase);
+        Assert.True(register.Headers.CacheControl?.NoStore);
+        string session = setCookie.Split(';')[0];
+
+        using HttpResponseMessage profile = await browser.GetAsync("/api/users/me");
+        Assert.Equal(HttpStatusCode.OK, profile.StatusCode);
+        Assert.Contains(email, await profile.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.True(profile.Headers.CacheControl?.NoStore);
+
+        var label = new { name = "Browser groceries", isIncome = false };
+        using HttpResponseMessage rejectedLabel = await browser.PostAsJsonAsync("/api/labels", label);
+        Assert.Equal(HttpStatusCode.BadRequest, rejectedLabel.StatusCode);
+        using HttpResponseMessage createdLabel = await SendBrowserPost(browser, "/api/labels", label);
+        Assert.Equal(HttpStatusCode.OK, createdLabel.StatusCode);
+
+        using HttpResponseMessage badCredentials = await SendBrowserPost(browser, $"{WebSessionPath}/login", login with { Password = "wrong" });
+        Assert.Equal(HttpStatusCode.Unauthorized, badCredentials.StatusCode);
+        using HttpResponseMessage firstLogout = await SendBrowserPost(browser, $"{WebSessionPath}/logout", new { });
+        Assert.Equal(HttpStatusCode.NoContent, firstLogout.StatusCode);
+        await AssertBrowserProfile(browser, session, HttpStatusCode.Unauthorized);
+
+        using HttpResponseMessage signIn = await SendBrowserPost(browser, $"{WebSessionPath}/login", login);
+        Assert.Equal(HttpStatusCode.OK, signIn.StatusCode);
+        string renewedSession = Assert.Single(signIn.Headers.GetValues("Set-Cookie"), value =>
+            value.StartsWith("__Host-BookKeeperSession=", StringComparison.Ordinal)).Split(';')[0];
+        clock.Advance(TimeSpan.FromHours(8) - TimeSpan.FromSeconds(1));
+        await AssertBrowserProfile(browser, renewedSession, HttpStatusCode.OK);
+        clock.Advance(TimeSpan.FromSeconds(1));
+        await AssertBrowserProfile(browser, renewedSession, HttpStatusCode.Unauthorized);
+    }
+
+    private static async Task<HttpResponseMessage> SendBrowserPost<T>(HttpClient browser, string path, T body)
+    {
+        using HttpResponseMessage tokens = await browser.GetAsync($"{WebSessionPath}/csrf");
+        tokens.EnsureSuccessStatusCode();
+        using JsonDocument document = await tokens.Content.ReadFromJsonAsync<JsonDocument>()
+            ?? throw new InvalidOperationException("CSRF response was empty.");
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+        request.Headers.Add(CsrfHeader, document.RootElement.GetProperty("requestToken").GetString());
+        return await browser.SendAsync(request);
+    }
+
+    private static async Task AssertBrowserProfile(HttpClient browser, string session, HttpStatusCode expected)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, "/api/users/me");
+        request.Headers.Add("Cookie", session);
+        using HttpResponseMessage response = await browser.SendAsync(request);
+        Assert.Equal(expected, response.StatusCode);
+    }
+
+    private sealed class BrowserClock : TimeProvider
+    {
+        private DateTimeOffset _now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+        public override DateTimeOffset GetUtcNow() => _now;
+        public void Advance(TimeSpan elapsed) => _now += elapsed;
+    }
 
     [Fact]
     public async Task AccountCanRegisterSignInRefreshAndReadItsProfile()
@@ -275,6 +359,16 @@ public sealed class BookKeeperTestHost : IDisposable
 
     internal IServiceProvider Services => _factory.Services;
     internal HttpClient CreateClient() => _factory.CreateClient(new WebApplicationFactoryClientOptions { AllowAutoRedirect = false });
+    internal HttpClient CreateBrowserClient(TimeProvider clock) =>
+        _factory.WithWebHostBuilder(builder => builder.ConfigureServices(services =>
+        {
+            services.RemoveAll<TimeProvider>();
+            services.AddSingleton(clock);
+        })).CreateClient(new WebApplicationFactoryClientOptions
+        {
+            BaseAddress = new Uri("https://localhost"),
+            AllowAutoRedirect = false,
+        });
 
     public void Dispose() => _factory.Dispose();
 
