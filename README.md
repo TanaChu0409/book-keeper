@@ -240,6 +240,22 @@ curl -H 'Authorization: Bearer <ACCESS_TOKEN>' 'http://127.0.0.1:9000/api/expend
 - JWT Bearer 驗證，Access Token 需放在 `Authorization: Bearer {token}`。
 - Refresh Token 採單一活躍策略，新簽發會清除舊值。
 
+### Web 會話（同源 HTTPS）
+
+| 方法 | 端點 | 回應 |
+|------|------|------|
+| GET | `/api/web/session/csrf` | `200` 與 `{ "requestToken": "…" }` |
+| POST | `/api/web/session/register` | 使用既有註冊請求，成功回 `200` 並設定 Web 會話 Cookie |
+| POST | `/api/web/session/login` | 使用既有登入請求，成功回 `200` 並設定 Web 會話 Cookie |
+| POST | `/api/web/session/logout` | `204`，撤銷目前 Web 會話並清除 Cookie |
+| GET | `/api/users/me` | `200` 與帳號資料，會話到期或撤銷時回 `401` |
+
+瀏覽器先取得 CSRF request token，將它放進 `X-BookKeeper-CSRF` header，再送出登入、註冊、登出或使用 Cookie 認證的資料寫入請求。登入或登出改變目前身分後，需要重新取得 request token。無效的 CSRF 驗證回 `400`。Web 會話端點只接受 HTTPS 與 Cookie 認證流程。
+
+Web 會話有八小時的絕對期限，重新整理頁面沿用原期限。過期後重新整理，前端以 `GET /api/users/me` 的 `401` 清除帳務與登入狀態。伺服器用 ASP.NET Core Cookie 驗證與既有 Identity 使用者 token 表管理會話；登出可即時撤銷該會話。顯式送出 `Authorization` 的業務 API 請求走既有 JWT 驗證。Web Cookie 回應使用 `no-store`。
+
+本機可用 ASP.NET Core 開發 HTTPS 憑證。部署時若反向代理負責 TLS，需由可信代理正確傳遞 HTTPS scheme，並保存 ASP.NET Core Data Protection 金鑰，讓有效會話在 API 重啟後仍可續用。
+
 ### Labels（標籤管理）
 | HTTP | 端點 | 功能 |
 |------|------|------|
