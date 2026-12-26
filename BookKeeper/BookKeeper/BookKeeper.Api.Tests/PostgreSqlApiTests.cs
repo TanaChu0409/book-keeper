@@ -250,6 +250,93 @@ public class PostgreSqlApiTests : IClassFixture<BookKeeperTestHost>
     }
 
     [Fact]
+    public async Task LiveMonthlySummaryAggregatesAllOwnedRowsAndReturnsBoundedStableRecentTransactions()
+    {
+        using HttpClient owner = _host.CreateClient();
+        await Register(owner);
+        string incomeLabel = await CreateLabel(owner, "Salary", true);
+        string rentLabel = await CreateLabel(owner, "Rent", false);
+        string foodLabel = await CreateLabel(owner, "Food", false);
+        const decimal largeAmount = 9007199254740993m;
+
+        for (int day = 1; day <= 10; day++)
+        {
+            await Send<string>(owner, HttpMethod.Post, "/api/incomes", new
+            {
+                incomeName = $"Income {day}", amount = largeAmount, incomeDateOnUtc = $"2026-12-{day:00}", labelId = incomeLabel
+            });
+            await Send<string>(owner, HttpMethod.Post, "/api/expenditures", new
+            {
+                paymentName = $"Expense {day}", amount = day, paymentDateOnUtc = $"2026-12-{day:00}", labelId = day % 2 == 0 ? rentLabel : foodLabel
+            });
+        }
+
+        await Send<string>(owner, HttpMethod.Post, "/api/incomes", new
+        {
+            incomeName = "Outside month", amount = largeAmount, incomeDateOnUtc = "2027-01-01", labelId = incomeLabel
+        });
+        await Send<string>(owner, HttpMethod.Post, "/api/expenditures", new
+        {
+            paymentName = "Outside month", amount = 100, paymentDateOnUtc = "2026-11-30", labelId = rentLabel
+        });
+        await AssertStatus(owner, HttpMethod.Delete, $"/api/labels/{foodLabel}", HttpStatusCode.NoContent);
+
+        using HttpClient other = _host.CreateClient();
+        await Register(other);
+        string otherIncomeLabel = await CreateLabel(other, "Other salary", true);
+        await Send<string>(other, HttpMethod.Post, "/api/incomes", new
+        {
+            incomeName = "Other account", amount = 700, incomeDateOnUtc = "2026-12-15", labelId = otherIncomeLabel
+        });
+
+        JsonElement summary = await Send<JsonElement>(owner, HttpMethod.Get, "/api/statistics/live-monthly?year=2026&month=12");
+        Assert.Equal(2026, summary.GetProperty("year").GetInt32());
+        Assert.Equal(12, summary.GetProperty("month").GetInt32());
+        Assert.Equal(largeAmount * 10, summary.GetProperty("totalIncomeAmount").GetDecimal());
+        Assert.Equal(55m, summary.GetProperty("totalExpendAmount").GetDecimal());
+        Assert.Equal(largeAmount * 10 - 55m, summary.GetProperty("sumAmount").GetDecimal());
+
+        JsonElement categories = summary.GetProperty("expendituresByCategory");
+        Assert.Equal(2, categories.GetArrayLength());
+        Assert.Equal(30m, categories[0].GetProperty("amount").GetDecimal());
+        Assert.Equal("Rent", categories[0].GetProperty("labelName").GetString());
+        Assert.Equal(25m, categories[1].GetProperty("amount").GetDecimal());
+        Assert.Equal("Food", categories[1].GetProperty("labelName").GetString());
+
+        JsonElement recent = summary.GetProperty("recentTransactions");
+        Assert.Equal(8, recent.GetArrayLength());
+        Assert.Equal("2026-12-10", recent[0].GetProperty("date").GetString());
+        Assert.Equal("Income 10", recent[0].GetProperty("name").GetString());
+        Assert.Equal("2026-12-10", recent[1].GetProperty("date").GetString());
+        Assert.Equal("Expense 10", recent[1].GetProperty("name").GetString());
+
+        JsonElement otherSummary = await Send<JsonElement>(other, HttpMethod.Get, "/api/statistics/live-monthly?year=2026&month=12");
+        Assert.Equal(700m, otherSummary.GetProperty("totalIncomeAmount").GetDecimal());
+        Assert.Equal(0m, otherSummary.GetProperty("totalExpendAmount").GetDecimal());
+        Assert.Empty(otherSummary.GetProperty("expendituresByCategory").EnumerateArray());
+
+        await AssertStatus(owner, HttpMethod.Get, "/api/statistics/live-monthly?year=2101&month=1", HttpStatusCode.BadRequest);
+        await AssertStatus(owner, HttpMethod.Get, "/api/statistics/live-monthly?year=2026&month=13", HttpStatusCode.BadRequest);
+        using HttpClient anonymous = _host.CreateClient();
+        await AssertStatus(anonymous, HttpMethod.Get, "/api/statistics/live-monthly?year=2026&month=12", HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task LiveMonthlySummaryReturnsZeroForMonthWithoutTransactions()
+    {
+        using HttpClient client = _host.CreateClient();
+        await Register(client);
+
+        JsonElement summary = await Send<JsonElement>(client, HttpMethod.Get, "/api/statistics/live-monthly?year=2026&month=12");
+
+        Assert.Equal(0m, summary.GetProperty("totalIncomeAmount").GetDecimal());
+        Assert.Equal(0m, summary.GetProperty("totalExpendAmount").GetDecimal());
+        Assert.Equal(0m, summary.GetProperty("sumAmount").GetDecimal());
+        Assert.Empty(summary.GetProperty("expendituresByCategory").EnumerateArray());
+        Assert.Empty(summary.GetProperty("recentTransactions").EnumerateArray());
+    }
+
+    [Fact]
     public async Task ReportingJobsUseTaipeiPeriodsAndUpdateExistingRows()
     {
         using HttpClient client = _host.CreateClient();
