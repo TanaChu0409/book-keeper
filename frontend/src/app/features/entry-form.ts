@@ -1,59 +1,24 @@
-import { Component, inject } from '@angular/core';
+import { ChangeDetectorRef, Component, inject, OnInit } from '@angular/core';
 import { FormBuilder, ReactiveFormsModule, Validators } from '@angular/forms';
 import { MatButtonModule } from '@angular/material/button';
 import { MatDialogRef } from '@angular/material/dialog';
-import { Router, RouterLink } from '@angular/router';
-import { categories, DemoLedger, TransactionKind } from '../core/demo-ledger';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
+import { Api, Category, mutationError, Page, TransactionKind } from '../core/api';
 import { parseAmount, taipeiDate } from '../shared/money';
+import { PageControls } from '../shared/page-controls';
 
 @Component({
   selector: 'app-entry-form',
-  imports: [MatButtonModule, ReactiveFormsModule, RouterLink],
-  template: `
-    <section class="entry-form paper" aria-labelledby="entry-title">
-      <h1 id="entry-title">新增一筆</h1>
-      <form [formGroup]="form" (ngSubmit)="save()">
-        <div class="entry-kinds" role="group" aria-label="交易類型">
-          <button type="button" [attr.aria-pressed]="kind === 'expense'" (click)="setKind('expense')">支出</button>
-          <button type="button" [attr.aria-pressed]="kind === 'income'" (click)="setKind('income')">收入</button>
-        </div>
-        <div class="form-fields">
-          <label class="amount-field">金額（NT$）
-            <input formControlName="amount" type="text" inputmode="numeric" placeholder="0"
-              required [attr.aria-invalid]="amountInvalid" aria-describedby="amount-help">
-          </label>
-          <small id="amount-help" [class.field-error]="amountInvalid">
-            {{ amountInvalid ? '請輸入 1 至 18 位的正整數金額。' : '金額以整數元記錄。' }}
-          </small>
-          <label>名稱<input formControlName="name" type="text" required maxlength="80" placeholder="例如晚餐"></label>
-          @if (submitted && !form.controls.name.value.trim()) { <small class="field-error">請輸入交易名稱。</small> }
-          <div class="select-field">
-            <label for="transaction-category">分類</label>
-            <select id="transaction-category" formControlName="category" required>
-              <option value="">選擇分類</option>
-              @for (category of availableCategories; track category) { <option [value]="category">{{ category }}</option> }
-            </select>
-          </div>
-          @if (submitted && !form.controls.category.value) { <small class="field-error">請選擇分類。</small> }
-          <label>日期<input formControlName="date" type="date" required></label>
-          @if (submitted && !form.controls.date.value) { <small class="field-error">請選擇日期。</small> }
-        </div>
-        <div class="form-actions">
-          @if (dialog) {
-            <button mat-button type="button" (click)="dialog.close()">取消</button>
-          } @else {
-            <a mat-button routerLink="/">取消</a>
-          }
-          <button mat-flat-button type="submit" [disabled]="saved">儲存</button>
-        </div>
-      </form>
-    </section>
-  `,
+  imports: [MatButtonModule, ReactiveFormsModule, RouterLink, PageControls],
+  templateUrl: './entry-form.html',
 })
-export class EntryForm {
-  private readonly ledger = inject(DemoLedger);
+export class EntryForm implements OnInit {
+  private readonly api = inject(Api);
+  private readonly changes = inject(ChangeDetectorRef);
+  private readonly route = inject(ActivatedRoute);
   private readonly router = inject(Router);
   readonly dialog = inject(MatDialogRef<EntryForm, boolean>, { optional: true });
+  readonly id = this.dialog ? null : this.route.snapshot.paramMap.get('id');
   readonly form = inject(FormBuilder).nonNullable.group({
     amount: ['', [Validators.required, Validators.maxLength(18)]],
     name: ['', [Validators.required, Validators.maxLength(80)]],
@@ -62,11 +27,32 @@ export class EntryForm {
   });
 
   kind: TransactionKind = 'expense';
-  saved = false;
+  categories: Page<Category> | null = null;
+  selected: Category | null = null;
+  saving = false;
   submitted = false;
+  loading = true;
+  error = '';
+  loadError = false;
+  private request = 0;
 
-  get availableCategories(): readonly string[] {
-    return categories[this.kind];
+  async ngOnInit(): Promise<void> {
+    if (this.route.snapshot.paramMap.get('kind') === 'income') this.kind = 'income';
+    if (this.id) {
+      try {
+        const entry = await this.api.entry(this.kind, this.id);
+        this.form.patchValue({ amount: entry.amount.toString(), name: entry.name, date: entry.date });
+        this.selected = await this.api.category(entry.category.id);
+        if (this.selected) this.form.controls.category.setValue(this.selected.id);
+      } catch {
+        this.loading = false;
+        this.loadError = true;
+        this.changes.markForCheck();
+        return;
+      }
+    }
+
+    await this.loadCategories(1);
   }
 
   get amountInvalid(): boolean {
@@ -74,27 +60,57 @@ export class EntryForm {
     return (this.submitted || control.touched) && parseAmount(control.value) === null;
   }
 
-  setKind(kind: TransactionKind): void {
+  get choices(): Category[] {
+    const page = this.categories?.items ?? [];
+    return this.selected && !page.some(item => item.id === this.selected?.id) ? [this.selected, ...page] : page;
+  }
+
+  pickCategory(id: string): void {
+    this.selected = this.choices.find(option => option.id === id) ?? null;
+  }
+
+  async setKind(kind: TransactionKind): Promise<void> {
     if (this.kind !== kind) {
       this.kind = kind;
+      this.categories = null;
+      this.selected = null;
       this.form.controls.category.reset();
+      await this.loadCategories(1);
     }
   }
 
-  save(): void {
+  async loadCategories(page: number): Promise<void> {
+    const current = ++this.request;
+    this.loading = true;
+    this.loadError = false;
+    try {
+      const categories = await this.api.categories(this.kind, page);
+      if (current === this.request) this.categories = categories;
+    } catch {
+      if (current === this.request) this.loadError = true;
+    } finally {
+      if (current === this.request) this.loading = false;
+      this.changes.markForCheck();
+    }
+  }
+
+  async save(): Promise<void> {
     this.submitted = true;
     const { name, amount: rawAmount, category, date } = this.form.getRawValue();
     const amount = parseAmount(rawAmount);
-    if (this.saved || this.form.invalid || amount === null || !name.trim()) {
-      return;
-    }
+    if (this.saving || this.loading || this.loadError || this.form.invalid || amount === null || !name.trim()) return;
 
-    this.saved = true;
-    this.ledger.add({ kind: this.kind, name: name.trim(), amount, category, date });
-    if (this.dialog) {
-      this.dialog.close(true);
-    } else {
-      void this.router.navigateByUrl('/');
+    this.saving = true;
+    this.error = '';
+    try {
+      await this.api.saveEntry({ kind: this.kind, name: name.trim(), amount, categoryId: category, date }, this.id ?? undefined);
+      this.dialog?.close(true);
+      await this.router.navigate(['/transactions'], { queryParams: { kind: this.kind } });
+    } catch (error) {
+      this.error = mutationError(error);
+    } finally {
+      this.saving = false;
+      this.changes.markForCheck();
     }
   }
 }

@@ -1,0 +1,51 @@
+<section class="entry-form paper" aria-labelledby="entry-title">
+  <h1 id="entry-title">{{ id ? '編輯交易' : '新增一筆' }}</h1>
+  @if (error) { <p class="form-notice field-error" role="alert">{{ error }}</p> }
+  @if (loadError) {
+    <p class="form-notice" role="alert">無法載入交易或分類。</p>
+    <button mat-button type="button" (click)="ngOnInit()">重試</button>
+  }
+  <form [formGroup]="form" (ngSubmit)="save()">
+    @if (!id) {
+      <div class="entry-kinds" role="group" aria-label="交易類型">
+        <button type="button" [attr.aria-pressed]="kind === 'expense'" (click)="setKind('expense')">支出</button>
+        <button type="button" [attr.aria-pressed]="kind === 'income'" (click)="setKind('income')">收入</button>
+      </div>
+    }
+    <div class="form-fields">
+      <label class="amount-field">金額（NT$）
+        <input formControlName="amount" type="text" inputmode="numeric" placeholder="0"
+          required [attr.aria-invalid]="amountInvalid" aria-describedby="amount-help">
+      </label>
+      <small id="amount-help" [class.field-error]="amountInvalid">
+        {{ amountInvalid ? '請輸入 1 至 18 位的正整數金額。' : '金額以整數元記錄。' }}
+      </small>
+      <label>名稱<input formControlName="name" required maxlength="80" placeholder="例如晚餐"></label>
+      @if (submitted && !form.controls.name.value.trim()) { <small class="field-error">請輸入交易名稱。</small> }
+      <div class="select-field">
+        <label for="transaction-category">分類</label>
+        <select id="transaction-category" formControlName="category" required #category (change)="pickCategory(category.value)">
+          <option value="">選擇分類</option>
+          @for (option of choices; track option.id) { <option [value]="option.id">{{ option.name }}</option> }
+        </select>
+        @if (loading) { <small role="status">載入分類中…</small> }
+        @if (categories; as page) {
+          @if (page.hasPreviousPage || page.hasNextPage) {
+            <app-page-controls [page]="page.page" [previous]="page.hasPreviousPage" [next]="page.hasNextPage" (pageChange)="loadCategories($event)" />
+          }
+          @if (!page.totalCount) { <a routerLink="/settings" (click)="dialog?.close()">先建立分類</a> }
+        }
+      </div>
+      @if (submitted && !form.controls.category.value) { <small class="field-error">請選擇有效的分類。</small> }
+      <label>日期<input formControlName="date" type="date" required></label>
+    </div>
+    <div class="form-actions">
+      @if (dialog) {
+        <button mat-button type="button" (click)="dialog.close()">取消</button>
+      } @else {
+        <a mat-button routerLink="/transactions">取消</a>
+      }
+      <button mat-flat-button type="submit" [disabled]="saving || loading || loadError">儲存</button>
+    </div>
+  </form>
+</section>

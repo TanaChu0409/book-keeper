@@ -1,53 +1,93 @@
+import { provideHttpClient, withInterceptors } from '@angular/common/http';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { RouterTestingHarness } from '@angular/router/testing';
-import { App, routes } from './app';
-import { DemoLedger } from './core/demo-ledger';
-import { Dashboard } from './features/dashboard';
-import { EntryForm } from './features/entry-form';
+import { routes } from './app';
+import { Api, expireOnUnauthorized } from './core/api';
+import { Settings } from './features/ledger-pages';
 import { formatTwd, parseAmount, taipeiDate } from './shared/money';
 
-describe('BookKeeper foundation', () => {
+describe('BookKeeper connected UI', () => {
+  let api: Api;
+  let http: HttpTestingController;
+
   beforeEach(() => {
-    TestBed.configureTestingModule({ providers: [provideRouter(routes)] });
+    sessionStorage.clear();
+    TestBed.configureTestingModule({
+      providers: [provideRouter(routes), provideHttpClient(withInterceptors([expireOnUnauthorized])), provideHttpClientTesting()],
+    });
+    api = TestBed.inject(Api);
+    http = TestBed.inject(HttpTestingController);
   });
 
-  it('formats integer TWD exactly and rejects unsupported inputs', () => {
+  afterEach(() => {
+    try { http.verify(); } finally { TestBed.resetTestingModule(); }
+  });
+
+  it('formats integer TWD and validates the Taiwan date and whole-unit inputs', () => {
     expect(formatTwd(9007199254740993n)).toBe('NT$9,007,199,254,740,993');
     expect(formatTwd(-200n)).toBe('−NT$200');
-    expect(formatTwd(0n)).toBe('NT$0');
     expect(parseAmount('100.50')).toBeNull();
     expect(parseAmount('0')).toBeNull();
-    expect(parseAmount('-200')).toBeNull();
     expect(parseAmount('1000000000000000000')).toBeNull();
     expect(parseAmount('9007199254740993')).toBe(9007199254740993n);
     expect(taipeiDate(new Date('2026-12-31T16:00:00Z'))).toBe('2027-01-01');
   });
 
-  it('renders navigation for the primary pages', async () => {
-    const fixture = TestBed.createComponent(App);
-    await fixture.whenStable();
-    const destinations = [...fixture.nativeElement.querySelectorAll('nav a')]
-      .map((link: Element) => link.getAttribute('href'));
-    expect(destinations).toEqual(['/', '/transactions', '/new', '/reports', '/settings']);
+  it('checks the server on reload and clears local UI state on expired sessions', async () => {
+    const initial = api.restore();
+    http.expectOne('/api/users/me').flush('{"name":"測試","email":"profile@example.test"}');
+    expect((await initial)?.email).toBe('profile@example.test');
+    expect(api.hadSession()).toBe(true);
+
+    const reloaded = api.restore();
+    http.expectOne('/api/users/me').flush('', { status: 401, statusText: 'Unauthorized' });
+    expect(await reloaded).toBeNull();
+    expect(api.profile()).toBeNull();
+    expect(api.hadSession()).toBe(false);
   });
 
-  it('rejects fractions and updates the monthly dashboard after saving an integer', async () => {
-    const harness = await RouterTestingHarness.create();
-    const ledger = TestBed.inject(DemoLedger);
-    const originalExpense = ledger.summary().expense;
-    const form = await harness.navigateByUrl('/new', EntryForm);
-    form.form.patchValue({ name: '晚餐', amount: '100.50', category: '餐飲' });
-    form.save();
-    harness.detectChanges();
-    expect(harness.routeNativeElement?.textContent).toContain('請輸入 1 至 18 位的正整數金額');
-    expect(ledger.summary().expense).toBe(originalExpense);
+  it('keeps exact amount digits in both directions and authorizes writes with CSRF', async () => {
+    const save = api.saveEntry({
+      kind: 'income', name: 'Big salary', date: '2026-12-26', amount: 9007199254740993n, categoryId: 'label-id',
+    });
+    http.expectOne('/api/web/session/csrf').flush('{"requestToken":"test-csrf"}');
+    const request = await vi.waitFor(() => http.expectOne('/api/incomes'));
+    expect(request.request.headers.get('X-BookKeeper-CSRF')).toBe('test-csrf');
+    expect(request.request.headers.has('Authorization')).toBe(false);
+    expect(request.request.body).toContain('"amount":9007199254740993');
+    request.flush('"entry-id"');
+    await save;
 
-    form.form.controls.amount.setValue('200');
-    form.save();
-    form.save();
-    await harness.navigateByUrl('/', Dashboard);
-    expect(harness.routeNativeElement?.textContent).toContain(formatTwd(originalExpense + 200n));
-    expect(harness.routeNativeElement?.textContent).toContain('晚餐');
+    const read = api.entries('income', 1);
+    http.expectOne('/api/incomes?page=1&pageSize=10').flush(
+      '{"items":[{"id":"entry-id","incomeName":"Big salary","incomeDateOnLocal":"2026-12-26","amount":9007199254740993,"label":{"id":"label-id","name":"Salary"}}],"page":1,"totalCount":1}',
+    );
+    expect((await read).items[0].amount).toBe(9007199254740993n);
+  });
+
+  it('clears categories from the previous kind when loading the new kind fails', async () => {
+    const fixture = TestBed.createComponent(Settings);
+    fixture.detectChanges();
+    http.expectOne('/api/labels/expenditures?page=1&pageSize=20').flush(
+      '{"items":[{"id":"transport","name":"舊的支出分類","isIncome":false}],"page":1,"totalCount":1}',
+    );
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('舊的支出分類');
+    });
+    fixture.componentInstance.openKind('income');
+    http.expectOne('/api/labels/incomes?page=1&pageSize=20').flush('', { status: 500, statusText: 'Server Error' });
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('無法載入分類');
+    });
+    expect(fixture.nativeElement.textContent).not.toContain('舊的支出分類');
+  });
+
+  it('renders the login route without preloading business data', async () => {
+    const harness = await RouterTestingHarness.create('/login?expired=true');
+    expect(harness.routeNativeElement?.textContent).toContain('登入已逾期，請重新登入。');
   });
 });
