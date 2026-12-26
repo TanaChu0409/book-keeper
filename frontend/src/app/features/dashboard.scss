@@ -1,0 +1,39 @@
+:host { display: block; }
+
+.dashboard-heading { align-items: end; }
+.greeting, .summary-caption, .section-caption, .category-share { color: var(--muted); }
+.greeting { margin-top: 0.35rem; }
+.dashboard-actions { display: flex; flex-wrap: wrap; gap: 0.2rem; margin: -0.4rem 0 1rem; }
+.month-picker { gap: 0.25rem; }
+.month-picker span { min-width: 6.3rem; text-align: center; font-weight: 700; }
+.month-picker button:disabled { color: var(--muted); cursor: default; }
+.dashboard-status { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 6rem; }
+.summary-grid { display: grid; gap: 0.75rem; }
+.summary-grid .paper { min-width: 0; }
+.balance-card { background: var(--accent-surface); }
+.summary-amount { margin-top: 0.65rem; font-size: clamp(1.45rem, 5vw, 2rem); font-weight: 800; letter-spacing: -0.035em; overflow-wrap: anywhere; }
+.summary-caption { margin-top: 0.35rem; font-size: 0.88rem; }
+.negative { color: var(--error); }
+.dashboard-section { margin-top: 0.75rem; }
+.panel-heading { align-items: center; }
+.section-caption { font-size: 0.85rem; }
+.category-list, .recent-list { list-style: none; margin: 0.75rem 0 0; padding: 0; }
+.category-list li { padding: 0.7rem 0; border-block-end: 1px solid var(--line); }
+.category-list li:last-child, .recent-list li:last-child { border: 0; }
+.category-row { display: flex; align-items: baseline; justify-content: space-between; gap: 0.75rem; }
+.category-row strong { overflow-wrap: anywhere; }
+.category-track { height: 0.5rem; margin-top: 0.5rem; overflow: hidden; border-radius: 1rem; background: var(--canvas); }
+.category-track span { display: block; height: 100%; min-width: 0.2rem; border-radius: inherit; background: var(--accent); }
+.category-share { display: block; margin-top: 0.2rem; font-size: 0.8rem; text-align: end; }
+.recent-list li { display: flex; align-items: center; gap: 0.7rem; padding: 0.75rem 0; border-block-end: 1px solid var(--line); }
+.transaction-mark { display: grid; flex: 0 0 2.2rem; width: 2.2rem; height: 2.2rem; place-items: center; border-radius: 0.7rem; background: var(--canvas); color: var(--ink); font-weight: 800; }
+.income-mark { background: var(--accent-surface); color: var(--accent); }
+.transaction-detail { display: grid; flex: 1; gap: 0.15rem; min-width: 0; }
+.transaction-detail strong, .transaction-detail span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.transaction-detail span { color: var(--muted); font-size: 0.82rem; }
+.transaction-amount { text-align: end; overflow-wrap: anywhere; }
+
+@media (min-width: 760px) {
+  .summary-grid { grid-template-columns: 1.25fr 1fr 1fr; }
+  .dashboard-section { padding: 1.35rem 1.5rem; }
+}

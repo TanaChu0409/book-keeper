@@ -7,6 +7,7 @@ import { routes } from './app';
 import { Api, expireOnUnauthorized } from './core/api';
 import { Settings } from './features/ledger-pages';
 import { EntryForm } from './features/entry-form';
+import { Dashboard } from './features/dashboard';
 import { formatTwd, parseAmount, taipeiDate } from './shared/money';
 
 describe('BookKeeper connected UI', () => {
@@ -66,6 +67,46 @@ describe('BookKeeper connected UI', () => {
       '{"items":[{"id":"entry-id","incomeName":"Big salary","incomeDateOnLocal":"2026-12-26","amount":9007199254740993,"label":{"id":"label-id","name":"Salary"}}],"page":1,"totalCount":1}',
     );
     expect((await read).items[0].amount).toBe(9007199254740993n);
+  });
+
+  it('reads live monthly totals and category amounts without losing integer precision', async () => {
+    const summary = api.monthlySummary(2026, 12);
+    http.expectOne('/api/statistics/live-monthly?year=2026&month=12').flush(
+      '{"year":2026,"month":12,"totalIncomeAmount":9007199254740993,"totalExpendAmount":3,"sumAmount":9007199254740990,' +
+      '"expendituresByCategory":[{"labelId":"food","labelName":"餐飲","amount":3}],"recentTransactions":[' +
+      '{"id":"income-id","kind":"income","name":"薪資","date":"2026-12-10","amount":9007199254740993,"labelId":"salary","labelName":"薪資"}]}',
+    );
+
+    const result = await summary;
+    expect(result.totalIncomeAmount).toBe(9007199254740993n);
+    expect(result.expendituresByCategory[0].amount).toBe(3n);
+    expect(result.recentTransactions[0].amount).toBe(9007199254740993n);
+  });
+
+  it('ignores an older month response and reloads the dashboard after ledger writes', async () => {
+    const fixture = TestBed.createComponent(Dashboard);
+    fixture.componentInstance.selectedMonth.set('2026-01');
+    fixture.detectChanges();
+    const january = await vi.waitFor(() => http.expectOne('/api/statistics/live-monthly?year=2026&month=1'));
+
+    fixture.componentInstance.moveMonth(1);
+    fixture.detectChanges();
+    const february = await vi.waitFor(() => http.expectOne('/api/statistics/live-monthly?year=2026&month=2'));
+    february.flush('{"year":2026,"month":2,"totalIncomeAmount":200,"totalExpendAmount":50,"sumAmount":150,"expendituresByCategory":[],"recentTransactions":[]}');
+    january.flush('{"year":2026,"month":1,"totalIncomeAmount":100,"totalExpendAmount":70,"sumAmount":30,"expendituresByCategory":[],"recentTransactions":[]}');
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('NT$150');
+      expect(fixture.nativeElement.textContent).not.toContain('NT$30');
+    });
+
+    api.entryRevision.update(revision => revision + 1);
+    const refreshed = await vi.waitFor(() => http.expectOne('/api/statistics/live-monthly?year=2026&month=2'));
+    refreshed.flush('{"year":2026,"month":2,"totalIncomeAmount":250,"totalExpendAmount":50,"sumAmount":200,"expendituresByCategory":[],"recentTransactions":[]}');
+    await vi.waitFor(() => {
+      fixture.detectChanges();
+      expect(fixture.nativeElement.textContent).toContain('NT$200');
+    });
   });
 
   it('clears categories from the previous kind when loading the new kind fails', async () => {
