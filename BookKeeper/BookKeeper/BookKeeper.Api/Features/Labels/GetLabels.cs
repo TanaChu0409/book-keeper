@@ -2,6 +2,7 @@
 using BookKeeper.Api.Contracts.Labels;
 using BookKeeper.Api.Database;
 using BookKeeper.Api.Endpoints;
+using BookKeeper.Api.Entities;
 using BookKeeper.Api.Extensions;
 using BookKeeper.Api.Services;
 using BookKeeper.Api.Shared;
@@ -35,12 +36,20 @@ public static class GetLabels
                         ErrorType.Problem));
             }
 
-            List<LabelResponse> labelQuery = await dbContext
-                .Labels
-                .Where(l => l.UserId == userId)
-                .Skip((request.Page - 1) * request.PageSize)
-                .Take(request.PageSize)
+            if (!PageRequest.TryGetOffset(request.Page, request.PageSize, out int offset))
+            {
+                return Result.Failure<PaginationResult<LabelResponse>>(PageRequest.Invalid);
+            }
+
+            IQueryable<Label> owned = dbContext.Labels.AsNoTracking()
+                .Where(l => l.UserId == userId && !l.IsDeleted);
+            int totalCount = await owned.CountAsync(cancellationToken);
+
+            List<LabelResponse> labelQuery = await owned
                 .OrderByDescending(l => l.CreatedOnUtc)
+                .ThenByDescending(l => l.Id)
+                .Skip(offset)
+                .Take(request.PageSize)
                 .Select(label => new LabelResponse
                 {
                     Id = label.Id,
@@ -54,7 +63,7 @@ public static class GetLabels
                 Items = labelQuery,
                 Page = request.Page,
                 PageSize = request.PageSize,
-                TotalCount = labelQuery.Count
+                TotalCount = totalCount
             };
         }
     }

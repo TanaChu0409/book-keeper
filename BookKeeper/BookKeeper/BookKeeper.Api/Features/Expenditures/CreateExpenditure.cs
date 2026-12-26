@@ -35,7 +35,7 @@ public static class CreateExpenditure
                 .GreaterThan(DateOnly.MinValue);
 
             RuleFor(x => x.Amount)
-                .GreaterThan(0);
+                .WholeTwdAmount();
 
             RuleFor(x => x.LabelId)
                 .NotEmpty()

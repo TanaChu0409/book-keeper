@@ -35,6 +35,7 @@ public static class GetLabel
                 .Labels
                 .AsNoTracking()
                 .Where(l => l.Id == request.Id &&
+                            !l.IsDeleted &&
                             l.UserId == userId)
                 .Select(l => new LabelResponse
                 {

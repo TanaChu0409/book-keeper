@@ -2,6 +2,7 @@
 using BookKeeper.Api.Contracts.Incomes;
 using BookKeeper.Api.Database;
 using BookKeeper.Api.Endpoints;
+using BookKeeper.Api.Entities;
 using BookKeeper.Api.Extensions;
 using BookKeeper.Api.Services;
 using BookKeeper.Api.Shared;
@@ -35,13 +36,20 @@ public static class GetIncomes
                         ErrorType.Problem));
             }
 
-            List<IncomeResponse> incomeQuery = await dbContext
-                .Incomes
-                .Where(i => i.UserId == userId)
-                .Include(i => i.Label)
-                .Skip((request.Page - 1) * request.PageSize)
+            if (!PageRequest.TryGetOffset(request.Page, request.PageSize, out int offset))
+            {
+                return Result.Failure<PaginationResult<IncomeResponse>>(PageRequest.Invalid);
+            }
+
+            IQueryable<Income> owned = dbContext.Incomes.AsNoTracking()
+                .Where(i => i.UserId == userId);
+            int totalCount = await owned.CountAsync(cancellationToken);
+
+            List<IncomeResponse> incomeQuery = await owned
+                .OrderByDescending(i => i.CreatedOnUtc)
+                .ThenByDescending(i => i.Id)
+                .Skip(offset)
                 .Take(request.PageSize)
-                .OrderByDescending(e => e.CreatedOnUtc)
                 .Select(i => new IncomeResponse
                 {
                     Id = i.Id,
@@ -61,7 +69,7 @@ public static class GetIncomes
                 Items = incomeQuery,
                 Page = request.Page,
                 PageSize = request.PageSize,
-                TotalCount = incomeQuery.Count
+                TotalCount = totalCount
             };
         }
     }
