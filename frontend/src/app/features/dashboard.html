@@ -1,0 +1,91 @@
+<div class="page-heading dashboard-heading">
+  <div>
+    <h1>帳務總覽</h1>
+    <p class="greeting">{{ api.profile()?.name }}，這是你的收支摘要。</p>
+  </div>
+  <div class="month-picker" aria-label="切換摘要月份">
+    <button type="button" aria-label="前一個月" [disabled]="!canGoBack" (click)="moveMonth(-1)">‹</button>
+    <span aria-live="polite">{{ monthLabel }}</span>
+    <button type="button" aria-label="下一個月" [disabled]="!canGoForward" (click)="moveMonth(1)">›</button>
+  </div>
+</div>
+
+<div class="dashboard-actions">
+  <a mat-flat-button routerLink="/new">新增一筆</a>
+  <a mat-button routerLink="/transactions">查看帳務紀錄</a>
+</div>
+
+@if (loading) {
+  <section class="paper dashboard-status" aria-live="polite" aria-busy="true">正在載入 {{ monthLabel }} 摘要…</section>
+} @else if (error) {
+  <section class="paper dashboard-status" role="alert">
+    <p>目前無法載入這個月的摘要。</p>
+    <button mat-button type="button" (click)="retry()">再試一次</button>
+  </section>
+} @else if (summary; as data) {
+  <section class="summary-grid" aria-label="月度收支金額">
+    <article class="paper balance-card" aria-labelledby="balance-heading">
+      <h2 id="balance-heading">本月結餘</h2>
+      <p class="summary-amount" [class.negative]="isNegative(data.sumAmount)">{{ amount(data.sumAmount) }}</p>
+      <p class="summary-caption">收入扣除支出</p>
+    </article>
+    <article class="paper metric-card" aria-labelledby="income-heading">
+      <h2 id="income-heading">收入</h2>
+      <p class="summary-amount">{{ amount(data.totalIncomeAmount) }}</p>
+    </article>
+    <article class="paper metric-card" aria-labelledby="expense-heading">
+      <h2 id="expense-heading">支出</h2>
+      <p class="summary-amount">{{ amount(data.totalExpendAmount) }}</p>
+    </article>
+  </section>
+
+  <section class="paper dashboard-section" aria-labelledby="category-heading">
+    <div class="panel-heading">
+      <h2 id="category-heading">支出分類</h2>
+      <span class="section-caption">依金額排序</span>
+    </div>
+    @if (data.expendituresByCategory.length) {
+      <ul class="category-list">
+        @for (category of data.expendituresByCategory; track category.labelId) {
+          <li>
+            <div class="category-row">
+              <span>{{ category.labelName }}</span>
+              <strong>{{ amount(category.amount) }}</strong>
+            </div>
+            <div class="category-track" aria-hidden="true"><span [style.width.%]="share(category.amount)"></span></div>
+            <span class="category-share">占本月支出 {{ percentage(category.amount) }}</span>
+          </li>
+        }
+      </ul>
+    } @else {
+      <p class="empty-state">這個月還沒有支出。</p>
+    }
+  </section>
+
+  <section class="paper dashboard-section" aria-labelledby="recent-heading">
+    <div class="panel-heading">
+      <h2 id="recent-heading">近期交易</h2>
+      <a routerLink="/transactions">全部紀錄</a>
+    </div>
+    @if (data.recentTransactions.length) {
+      <ul class="recent-list">
+        @for (transaction of data.recentTransactions; track transaction.id) {
+          <li>
+            <span class="transaction-mark" [class.income-mark]="transaction.kind === 'income'" aria-hidden="true">
+              {{ transaction.kind === 'income' ? '+' : '−' }}
+            </span>
+            <div class="transaction-detail">
+              <strong>{{ transaction.name }}</strong>
+              <span>{{ transaction.date }}・{{ transaction.labelName }}</span>
+            </div>
+            <strong class="transaction-amount" [class.positive]="transaction.kind === 'income'">
+              {{ amount(transaction.kind === 'income' ? transaction.amount : -transaction.amount) }}
+            </strong>
+          </li>
+        }
+      </ul>
+    } @else {
+      <p class="empty-state">這個月還沒有交易，新增一筆後會顯示在這裡。</p>
+    }
+  </section>
+}

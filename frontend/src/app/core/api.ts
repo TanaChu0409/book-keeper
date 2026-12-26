@@ -28,6 +28,40 @@ export interface Entry {
   kind: TransactionKind;
 }
 
+export interface MonthlySummary {
+  year: number;
+  month: number;
+  totalIncomeAmount: bigint;
+  totalExpendAmount: bigint;
+  sumAmount: bigint;
+  expendituresByCategory: Array<{ labelId: string; labelName: string; amount: bigint }>;
+  recentTransactions: Array<{
+    id: string;
+    kind: TransactionKind;
+    name: string;
+    date: string;
+    amount: bigint;
+    labelId: string;
+    labelName: string;
+  }>;
+}
+
+interface MonthlySummaryDto extends Omit<MonthlySummary, 'totalIncomeAmount' | 'totalExpendAmount' | 'sumAmount' | 'expendituresByCategory' | 'recentTransactions'> {
+  totalIncomeAmount: number | bigint;
+  totalExpendAmount: number | bigint;
+  sumAmount: number | bigint;
+  expendituresByCategory: Array<{ labelId: string; labelName: string; amount: number | bigint }>;
+  recentTransactions: Array<{
+    id: string;
+    kind: TransactionKind;
+    name: string;
+    date: string;
+    amount: number | bigint;
+    labelId: string;
+    labelName: string;
+  }>;
+}
+
 type EntryRequest = Omit<Entry, 'id' | 'category'> & { categoryId: string };
 
 interface IncomeDto {
@@ -157,6 +191,19 @@ export class Api {
     return { ...result, items: result.items.map(expenseEntry) };
   }
 
+  async monthlySummary(year: number, month: number): Promise<MonthlySummary> {
+    const params = new HttpParams().set('year', year).set('month', month);
+    const dto = await this.get<MonthlySummaryDto>('/api/statistics/live-monthly', params);
+    return {
+      ...dto,
+      totalIncomeAmount: BigInt(dto.totalIncomeAmount),
+      totalExpendAmount: BigInt(dto.totalExpendAmount),
+      sumAmount: BigInt(dto.sumAmount),
+      expendituresByCategory: dto.expendituresByCategory.map(category => ({ ...category, amount: BigInt(category.amount) })),
+      recentTransactions: dto.recentTransactions.map(transaction => ({ ...transaction, amount: BigInt(transaction.amount) })),
+    };
+  }
+
   async entry(kind: TransactionKind, id: string): Promise<Entry> {
     const url = entryUrl(kind, id);
     return kind === 'income'
@@ -174,8 +221,9 @@ export class Api {
     this.entryRevision.update(revision => revision + 1);
   }
 
-  deleteEntry(kind: TransactionKind, id: string): Promise<unknown> {
-    return this.write('DELETE', entryUrl(kind, id));
+  async deleteEntry(kind: TransactionKind, id: string): Promise<void> {
+    await this.write('DELETE', entryUrl(kind, id));
+    this.entryRevision.update(revision => revision + 1);
   }
 
   private async get<T>(url: string, params?: HttpParams): Promise<T> {
