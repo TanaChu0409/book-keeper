@@ -20,12 +20,15 @@ namespace BookKeeper.Api.Features.Auth;
 
 public static class RegisterUser
 {
-    public class Command : IRequest<Result<AccessTokenDto>>
+    public sealed record Registration(string IdentityId, AccessTokenDto? Tokens);
+
+    public class Command : IRequest<Result<Registration>>
     {
         public string Email { get; init; } = string.Empty;
         public string Name { get; init; } = string.Empty;
         public string Password { get; init; } = string.Empty;
         public string ConfirmPassword { get; init; } = string.Empty;
+        internal bool IssueBearerTokens { get; init; } = true;
     }
 
     public class Validator : AbstractValidator<Command>
@@ -58,16 +61,16 @@ public static class RegisterUser
         IDateTimeProvider dateTimeProvider,
         IOptions<JwtAuthOptions> jwtOptions,
         ILogger<Handler> logger)
-        : IRequestHandler<Command, Result<AccessTokenDto>>
+        : IRequestHandler<Command, Result<Registration>>
     {
         private readonly JwtAuthOptions _jwtOptions = jwtOptions.Value;
 
-        public async Task<Result<AccessTokenDto>> Handle(Command request, CancellationToken cancellationToken)
+        public async Task<Result<Registration>> Handle(Command request, CancellationToken cancellationToken)
         {
             ValidationResult validationResult = await validator.ValidateAsync(request, cancellationToken);
             if (!validationResult.IsValid)
             {
-                return Result.Failure<AccessTokenDto>(
+                return Result.Failure<Registration>(
                     new Error(
                         "Register.Validation",
                         validationResult.ToString(),
@@ -81,7 +84,7 @@ public static class RegisterUser
             IdentityUser? existingUser = await userManager.FindByEmailAsync(request.Email);
             if (existingUser is not null)
             {
-                return Result.Failure<AccessTokenDto>(
+                return Result.Failure<Registration>(
                     new Error(
                         "Register.EmailInUse",
                         "The email is already registered.",
@@ -111,7 +114,7 @@ public static class RegisterUser
                     createIdentityResult.Errors.Select(e => e.Description));
 
 
-                return Result.Failure<AccessTokenDto>(
+                return Result.Failure<Registration>(
                     new Error(
                         "Register.IdentityCreationFailed",
                         errors,
@@ -134,7 +137,7 @@ public static class RegisterUser
                     "; ",
                     addToRoleResult.Errors.Select(e => e.Description));
 
-                return Result.Failure<AccessTokenDto>(
+                return Result.Failure<Registration>(
                     new Error(
                         "Register.RoleAssignmentFailed",
                         errors,
@@ -151,22 +154,17 @@ public static class RegisterUser
             await applicationDbContext.Users.AddAsync(user, cancellationToken);
             await applicationDbContext.SaveChangesAsync(cancellationToken);
 
-            IList<string> roles = await userManager.GetRolesAsync(identityUser);
-
-            AccessTokenDto tokens = tokenProvider.Create(
-                new TokenRequest(
-                    identityUser.Id, 
-                    request.Email, 
-                    roles));
-
-            await RotateRefreshTokenAsync(
-                identityUser.Id, 
-                tokens.RefreshToken, 
-                cancellationToken);
+            AccessTokenDto? tokens = null;
+            if (request.IssueBearerTokens)
+            {
+                IList<string> roles = await userManager.GetRolesAsync(identityUser);
+                tokens = tokenProvider.Create(new TokenRequest(identityUser.Id, request.Email, roles));
+                await RotateRefreshTokenAsync(identityUser.Id, tokens.RefreshToken, cancellationToken);
+            }
 
             await transaction.CommitAsync(cancellationToken);
 
-            return tokens;
+            return new Registration(identityUser.Id, tokens);
         }
 
         private async Task RotateRefreshTokenAsync(
@@ -198,7 +196,7 @@ public sealed class RegisterUserEndpoint : IEndpoint
     {
         app.MapPost("api/auth/register", async (RegisterUserRequest request, ISender sender) =>
         {
-            Result<AccessTokenDto> result = await sender.Send(
+            Result<RegisterUser.Registration> result = await sender.Send(
                 new RegisterUser.Command
                 {
                     Email = request.Email,
@@ -207,7 +205,7 @@ public sealed class RegisterUserEndpoint : IEndpoint
                     ConfirmPassword = request.ConfirmPassword
                 });
 
-            return result.Match(Results.Ok, ApiResults.Problem);
+            return result.Match(registration => Results.Ok(registration.Tokens), ApiResults.Problem);
         })
         .AllowAnonymous()
         .WithTags(Tags.Auth);

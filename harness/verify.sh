@@ -2,8 +2,9 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' 'Usage: harness/verify.sh {quick|coverage|smoke|observability|negative|health|monitoring|disaster-recovery|performance|security|security-audit}' \
+    printf '%s\n' 'Usage: harness/verify.sh {quick|frontend|coverage|smoke|observability|negative|health|monitoring|disaster-recovery|performance|security|security-audit}' \
         '  quick  Restore, build, and run the solution tests in Release mode.' \
+        '  frontend  Install locked dependencies, lint, build, test and audit the UI.' \
         '  coverage  Run unit and PostgreSQL tests and enforce 80% API line coverage.' \
         '  smoke  Test the built API against disposable PostgreSQL (Compose by default).' \
         '  observability  Verify real OTLP traces, metrics and logs with disposable PostgreSQL.' \
@@ -23,12 +24,25 @@ die() {
 
 case "${1:-}" in
     -h|--help) usage; exit 0 ;;
-    quick|coverage|smoke|observability|negative|health|monitoring|disaster-recovery|performance|security|security-audit) ;;
+    quick|frontend|coverage|smoke|observability|negative|health|monitoring|disaster-recovery|performance|security|security-audit) ;;
     *) usage >&2; exit 2 ;;
 esac
 [[ $# -eq 1 ]] || { usage >&2; exit 2; }
 
 repo_root="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+
+if [[ "$1" == frontend ]]; then
+    command -v node >/dev/null || die 'Node.js 24 (see frontend/.node-version) is required.'
+    command -v npm >/dev/null || die 'npm is required.'
+    cd -- "$repo_root/frontend"
+    npm ci --no-audit --engine-strict
+    npm run lint
+    npm run build
+    npm test
+    npm audit --audit-level=high
+    exit 0
+fi
+
 cd -- "$repo_root/BookKeeper/BookKeeper"
 command -v dotnet >/dev/null || die '.NET 10 SDK (dotnet) is required.'
 

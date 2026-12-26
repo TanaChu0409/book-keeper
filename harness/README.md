@@ -12,6 +12,18 @@
 
 依序執行 NuGet restore、Release build 和 solution 的 `dotnet test`；任一步失敗會回傳非零退出碼。此模式只跑 xUnit 單元測試，不會啟動 PostgreSQL。
 
+## 前端驗證
+
+安裝 [frontend/.node-version](../frontend/.node-version) 指定的 Node.js 與 npm，從 repo 根目錄執行：
+
+```bash
+./harness/verify.sh frontend
+```
+
+同一個入口供本機及 GitHub Actions 使用。依 lockfile 安裝，執行 ESLint、Angular production build、Vitest、npm 依賴稽核（高風險與重大等級使檢查失敗）。這個模式使用合成資料，獨立於 API 測試與覆蓋率門檻。
+
+要預覽第一階段介面，執行 `cd frontend`、`npm ci`、`npm start`，再開啟 `http://localhost:4200`。示範交易只留在頁面記憶體；重新整理會載入初始示範資料。
+
 ## PostgreSQL smoke test
 
 本機需要 Python 3、Docker Compose v2（支援 `up --wait`）和前一步的 Release build：
